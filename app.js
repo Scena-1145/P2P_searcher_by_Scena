@@ -80,27 +80,6 @@ function formatTime(iso) {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
 }
 
-// ===== 统计信息 =====
-async function loadStats() {
-  try {
-    const res = await fetch("/api/stats");
-    const s = await res.json();
-    const parts = [`索引 ${s.total} 条`];
-    if (s.sources) parts.push(`${s.sources} 个来源`);
-    const cats = Object.entries(s.categories || {})
-      .filter(([, v]) => v > 0)
-      .sort((a, b) => b[1] - a[1])
-      .map(([k, v]) => `${typeName(k)} ${v}`)
-      .join(" / ");
-    if (cats) parts.push(cats);
-    if (s.generatedAt) parts.push(`更新于 ${formatTime(s.generatedAt)}`);
-    $("stats").textContent = parts.join(" · ");
-    $("stats").title = parts.join(" · ");
-  } catch {
-    $("stats").textContent = "服务不可用（请先运行 python server.py）";
-  }
-}
-
 // ===== 资源卡片（本地索引 & 联网嗅探共用）=====
 function buildItemCard(item, query) {
   const row = document.createElement("div");
@@ -494,7 +473,6 @@ async function doCrawl() {
     $("crawl-status").textContent =
       `完成：新增 ${data.added} 条，索引共 ${data.total} 条` + (failed ? `，${failed} 个页面失败` : "");
     renderCrawlResults(data);
-    await loadStats();
     await doSearch(1, true); // 只刷新本地索引结果，不重复触发联网搜索
   } catch (err) {
     $("crawl-status").textContent = "抓取失败：" + err.message;
@@ -927,7 +905,7 @@ function buildTypePicker() {
 }
 
 // ===== 初始化 =====
-loadFileTypes().then(() => loadStats());
+loadFileTypes();
 enhanceSelect($("sort"));
 doSearch(1);
 showPage(location.hash === "#sniff" ? "sniff" : "p2p");

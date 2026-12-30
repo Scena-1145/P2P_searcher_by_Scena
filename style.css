@@ -276,20 +276,6 @@ h1 small {
   transform: scale(0.96);
 }
 
-/* 索引概况：搜索框下面的一行小字 */
-.stats-line {
-  margin-top: -2px;
-  padding: 0 6px;
-  font-size: 0.75rem;
-  line-height: 1.6;
-  color: var(--md-on-surface-variant);
-  word-break: break-word;
-}
-
-.stats-line:empty {
-  display: none;
-}
-
 /* Header 右侧：主题切换（M3 icon button） */
 .header-actions {
   flex: none;
