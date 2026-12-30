@@ -171,7 +171,49 @@ function renderWebStatus(data) {
     parts.push(`合并去重后 ${(data.results || []).length} 条网页结果 / ${(data.resources || []).length} 条资源`);
   }
   const kwNote = keywords.length > 1 ? `（${keywords.length} 个关键字：${escapeHtml(keywords.join(" / "))}）` : "";
-  $("web-status").innerHTML = `联网搜索「${escapeHtml(data.query)}」${kwNote}：${parts.join(" · ")}`;
+  return `联网搜索「${escapeHtml(data.query)}」${kwNote}：${parts.join(" · ")}`;
+}
+
+// ===== 搜索状态日志：最多留 5 行，逐行淡入；完成后淡出再淡入汇总行 =====
+const WEB_STATUS_MAX_LINES = 5;
+let statusSeq = 0; // 防止旧的淡出定时器覆盖新搜索的状态
+
+function statusPushLine(text) {
+  const box = $("web-status");
+  const line = document.createElement("div");
+  line.className = "ws-line";
+  line.textContent = text;
+  line.title = text;
+  box.appendChild(line);
+  while (box.children.length > WEB_STATUS_MAX_LINES) box.removeChild(box.firstElementChild);
+}
+
+function statusReplaceFirst(text) {
+  const box = $("web-status");
+  const first = box.firstElementChild;
+  if (first) {
+    first.textContent = text;
+    first.title = text;
+  } else {
+    statusPushLine(text);
+  }
+}
+
+/** 搜索完成：先把过程日志淡出，再把汇总行淡入 */
+function statusShowSummary(html) {
+  const box = $("web-status");
+  const token = ++statusSeq;
+  box.classList.add("ws-fade-out");
+  window.setTimeout(() => {
+    if (token !== statusSeq) return;
+    box.innerHTML = "";
+    const line = document.createElement("div");
+    line.className = "ws-line ws-summary";
+    line.innerHTML = html;
+    box.appendChild(line);
+    void box.offsetWidth; // 强制重排，保证淡入过渡生效
+    box.classList.remove("ws-fade-out");
+  }, 220);
 }
 
 function buildWebPageRow(p) {
@@ -383,15 +425,15 @@ async function doWebSearch(q, seq) {
   state.webAbort = controller;
 
   const lines = [];
-  const renderLines = () => {
-    $("web-status").textContent = lines.join("\n");
-  };
+  const statusBox = $("web-status");
+  statusSeq++;
+  statusBox.classList.remove("ws-fade-out");
+  statusBox.innerHTML = "";
 
   webReset();
   web.streaming = true;
 
-  lines.push(`联网搜索「${q}」：并发查询 Bing / 百度 / 360 …`);
-  renderLines();
+  statusPushLine(`联网搜索「${q}」：并发查询 Bing / 百度 / 360 …`);
   showProgress();
 
   try {
@@ -409,55 +451,45 @@ async function doWebSearch(q, seq) {
       if (evt.type === "start") {
         // 多关键字：把首行补上关键字列表
         if (Array.isArray(evt.keywords) && evt.keywords.length > 1) {
-          lines[0] =
+          statusReplaceFirst(
             `联网搜索「${q}」（${evt.keywords.length} 个关键字：${evt.keywords.join(" / ")}）` +
-            `：逐个关键字查询 Bing / 百度 / 360 …`;
-          renderLines();
+              `：逐个关键字查询 Bing / 百度 / 360 …`,
+          );
         }
       } else if (evt.type === "keyword_start") {
         if (evt.kwTotal > 1) {
-          lines.push(`── 关键字 ${evt.kwIndex}/${evt.kwTotal}：${evt.keyword} ──`);
-          renderLines();
+          statusPushLine(`── 关键字 ${evt.kwIndex}/${evt.kwTotal}：${evt.keyword} ──`);
         }
       } else if (evt.type === "keyword_done") {
         if (evt.kwTotal > 1) {
-          lines.push(
-            `✓ 关键字「${evt.keyword}」查完：${evt.pages} 条网页结果 · ${evt.resources} 条资源`,
-          );
-          renderLines();
+          statusPushLine(`✓ 关键字「${evt.keyword}」查完：${evt.pages} 条网页结果 · ${evt.resources} 条资源`);
         }
       } else if (evt.type === "engine_done") {
-        lines.push(
+        statusPushLine(
           evt.ok
             ? `✓ ${evt.name}：${evt.count} 条结果`
             : `✗ ${evt.name}：请求失败（${evt.error || "未知错误"}）`,
         );
-        renderLines();
       } else if (evt.type === "results") {
         // 一边搜一边显示：某个引擎（或它的变体查询）回来就先渲染
         webAdd("pages", evt.items);
       } else if (evt.type === "images") {
-        lines.push(`✓ 图片搜索：${evt.count} 张`);
-        renderLines();
+        statusPushLine(`✓ 图片搜索：${evt.count} 张`);
         webAdd("resources", evt.items);
       } else if (evt.type === "pan") {
-        lines.push(`✓ 网盘分享链接：${evt.count} 条`);
-        renderLines();
+        statusPushLine(`✓ 网盘分享链接：${evt.count} 条`);
         webAdd("resources", evt.items);
       } else if (evt.type === "sniff_start") {
-        lines.push(`嗅探 ${evt.total} 个结果页（查找 magnet / .torrent / ed2k / 图片 / 压缩包 …）…`);
-        renderLines();
+        statusPushLine(`嗅探 ${evt.total} 个结果页（查找 magnet / .torrent / ed2k / 图片 / 压缩包 …）…`);
       } else if (evt.type === "sniff_page") {
-        lines.push(
+        statusPushLine(
           evt.error
             ? `  · [${evt.index}/${evt.total}] ${sourceHost(evt.url)} → 抓取失败（${evt.error}）`
             : `  · [${evt.index}/${evt.total}] ${sourceHost(evt.url)} → 嗅探到 ${evt.found} 条`,
         );
-        renderLines();
         webAdd("resources", evt.items);
       } else if (evt.type === "sniff_done") {
-        lines.push(`✓ 嗅探完成，共发现 ${evt.total} 个资源链接`);
-        renderLines();
+        statusPushLine(`✓ 嗅探完成，共发现 ${evt.total} 个资源链接`);
       } else if (evt.type === "done") {
         finalData = evt;
       } else if (evt.type === "error") {
@@ -485,7 +517,7 @@ async function doWebSearch(q, seq) {
     if (seq !== state.seq) return;
     if (!finalData) throw new Error("没有收到完整的搜索结果");
 
-    renderWebStatus(finalData);
+    statusShowSummary(renderWebStatus(finalData));
 
     // 收尾：把 done 里的全量列表也并进来（多关键字 / 去重兼容），按后端排好的顺序重排，并刷新按钮状态
     web.streaming = false;
@@ -497,7 +529,8 @@ async function doWebSearch(q, seq) {
     webSync("resources");
   } catch (err) {
     if (seq !== state.seq || err.name === "AbortError") return;
-    $("web-status").innerHTML = `<span class="err">联网搜索失败：${escapeHtml(err.message)}</span>`;
+    $("web-status").classList.remove("ws-fade-out");
+    $("web-status").innerHTML = `<div class="ws-line"><span class="err">联网搜索失败：${escapeHtml(err.message)}</span></div>`;
   } finally {
     // 只有当前流才收尾（新搜索已接管 state.webAbort）
     if (state.webAbort === controller) {

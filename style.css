@@ -461,6 +461,14 @@ button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item):not(.type-chip):not(.typ
   .sweep-btn::before {
     transition: none;
   }
+
+  .ws-line {
+    animation: none;
+  }
+
+  .web-status {
+    transition: none;
+  }
 }
 
 /* ===== 5. 搜索栏（M3 search bar + 下拉 chip）===== */
@@ -889,14 +897,51 @@ select:hover {
 }
 
 /* ---- 联网搜索结果 ---- */
+/* 结果区竖向间距（之前是普通块级流，标题/按钮/列表都贴在了一起）*/
+#web-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .web-status {
   font-size: 0.75rem;
   color: var(--md-on-surface-variant);
   padding: 12px 16px;
   background: var(--md-surface-container);
   border-radius: var(--md-shape-l);
-  white-space: pre-line;
   line-height: 1.7;
+  transition: opacity 0.22s ease;
+}
+
+/* 完成后：整块先淡出，再淡入汇总行 */
+.web-status.ws-fade-out {
+  opacity: 0;
+}
+
+/* 每行一条，只留最新 5 行（JS 裁），新行淡入 */
+.ws-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: ws-line-in 0.26s ease both;
+}
+
+.ws-line.ws-summary {
+  white-space: normal;
+  word-break: break-word;
+}
+
+@keyframes ws-line-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .web-status:empty {
