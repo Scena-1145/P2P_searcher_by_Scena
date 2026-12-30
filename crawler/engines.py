@@ -215,24 +215,44 @@ def search_engines(
 
 
 # ===== 结果页资源嗅探 =====
-def sniff_result_pages(urls: list[str], timeout: float = SNIFF_TIMEOUT) -> list[dict]:
-    """并发抓取一批页面并嗅探资源链接（magnet / .torrent / ed2k）。"""
-    items: list[dict] = []
-    seen: set[str] = set()
+def sniff_result_pages(
+    urls: list[str],
+    timeout: float = SNIFF_TIMEOUT,
+    on_page: Callable[[int, str, int, str], None] | None = None,
+) -> list[dict]:
+    """并发抓取一批页面并嗅探资源链接（magnet / .torrent / ed2k）。
+
+    on_page(index, url, found, error) 在每个页面抓完后回调（用于实时进度）。
+    """
+    found_by_index: dict[int, list[dict]] = {}
+    errors_by_index: dict[int, str] = {}
 
     def fetch_one(url: str) -> list[dict]:
-        try:
-            return crawler.extract_items(_fetch(url, timeout=timeout), url)
-        except Exception:  # noqa: BLE001 —— 页面打不开就跳过
-            return []
+        return crawler.extract_items(_fetch(url, timeout=timeout), url)
 
     with ThreadPoolExecutor(max_workers=min(6, max(1, len(urls)))) as pool:
-        for found in pool.map(fetch_one, urls):
-            for item in found:
-                key = crawler.item_key(item)
-                if key and key not in seen:
-                    seen.add(key)
-                    items.append(item)
+        futures = {pool.submit(fetch_one, url): i for i, url in enumerate(urls)}
+        for future in as_completed(futures):
+            index = futures[future]
+            url = urls[index]
+            try:
+                found = future.result()
+                found_by_index[index] = found
+            except Exception as exc:  # noqa: BLE001 —— 页面打不开就跳过
+                found = []
+                found_by_index[index] = found
+                errors_by_index[index] = str(exc)
+            if on_page:
+                on_page(index + 1, url, len(found), errors_by_index.get(index, ""))
+
+    items: list[dict] = []
+    seen: set[str] = set()
+    for i in range(len(urls)):
+        for item in found_by_index.get(i, []):
+            key = crawler.item_key(item)
+            if key and key not in seen:
+                seen.add(key)
+                items.append(item)
     return items
 
 
@@ -242,12 +262,27 @@ def web_search(
     per_engine: int = 10,
     sniff_limit: int = 6,
     expand: bool = True,
+    on_event: Callable[[dict], None] | None = None,
 ) -> dict:
     """联网搜索：并发调用多个搜索引擎（含资源词扩展查询）+ 对最可能的 N 个结果页做资源嗅探。
 
     expand=True 时除了原始关键词，还会自动加搜「关键词 magnet」「关键词 ed2k」——
     更容易命中带资源链接的页面（经典资源嗅探器的做法）。
+
+    on_event 回调用于实时进度推送，事件类型：
+      engine_done {engine, name, ok, count, error}
+      sniff_start {total}
+      sniff_page  {index, total, url, found, error}
+      sniff_done  {total}
     """
+
+    def emit(event: dict) -> None:
+        if on_event:
+            try:
+                on_event(event)
+            except Exception:  # noqa: BLE001 —— 进度回调出错不影响搜索
+                pass
+
     selected = [e for e in (engine_ids or list(ENGINES)) if e in ENGINES] or list(ENGINES)
     variants = [query]
     if expand:
@@ -261,6 +296,7 @@ def web_search(
     collected: dict[tuple[str, int], list[dict]] = {}
     ok_engines: set[str] = set()
     errors: dict[str, str] = {}
+    remaining = {eid: len(variants) for eid in selected}
 
     with ThreadPoolExecutor(max_workers=len(selected) * len(variants)) as pool:
         futures = {}
@@ -275,26 +311,54 @@ def web_search(
             except Exception as exc:  # noqa: BLE001 —— 单个任务失败不影响其它
                 collected[(eid, vi)] = []
                 errors[eid] = str(exc)
+            remaining[eid] -= 1
+            if remaining[eid] == 0:
+                # 该引擎的所有查询变体都回来了 → 推一条进度
+                urls_seen: set[str] = set()
+                for v in range(len(variants)):
+                    for result in collected.get((eid, v), []):
+                        url = result.get("url") or ""
+                        if url:
+                            urls_seen.add(url)
+                ok = eid in ok_engines
+                emit(
+                    {
+                        "type": "engine_done",
+                        "engine": eid,
+                        "name": ENGINES[eid]["name"],
+                        "ok": ok,
+                        "count": len(urls_seen),
+                        "error": "" if ok else errors.get(eid, ""),
+                    }
+                )
 
-    # 按「引擎 → 变体顺序」收集并去重
-    per_engine_lists: dict[str, list[dict]] = {eid: [] for eid in selected}
-    seen_urls: set[str] = set()
+    # 每个引擎内部去重（变体之间的重复 URL）
+    per_engine_lists: dict[str, list[dict]] = {}
     for eid in selected:
+        seen_local: set[str] = set()
+        lst: list[dict] = []
         for vi in range(len(variants)):
             for result in collected.get((eid, vi), []):
                 url = result.get("url") or ""
-                if url and url in seen_urls:
+                if url and url in seen_local:
                     continue
-                seen_urls.add(url)
-                per_engine_lists[eid].append(result)
+                seen_local.add(url)
+                lst.append(result)
+        per_engine_lists[eid] = lst
 
-    # 引擎之间交替合并
+    # 引擎之间交替合并（跨引擎去重）
     merged: list[dict] = []
+    seen_global: set[str] = set()
     lists = [per_engine_lists[eid] for eid in selected]
     max_len = max((len(lst) for lst in lists), default=0)
     for i in range(max_len):
         for lst in lists:
             if i < len(lst):
+                url = lst[i].get("url") or ""
+                if url and url in seen_global:
+                    continue
+                if url:
+                    seen_global.add(url)
                 merged.append(lst[i])
 
     status = [
@@ -327,7 +391,21 @@ def web_search(
         if len(sniff_urls) >= max(0, sniff_limit):
             break
 
-    resources = sniff_result_pages(sniff_urls)
+    emit({"type": "sniff_start", "total": len(sniff_urls)})
+    resources = sniff_result_pages(
+        sniff_urls,
+        on_page=lambda index, url, found, error: emit(
+            {
+                "type": "sniff_page",
+                "index": index,
+                "total": len(sniff_urls),
+                "url": url,
+                "found": found,
+                "error": error,
+            }
+        ),
+    )
+    emit({"type": "sniff_done", "total": len(resources)})
 
     return {
         "query": query,

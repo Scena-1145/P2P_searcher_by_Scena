@@ -399,6 +399,8 @@ textarea {
   background: #141c26;
   border: 1px solid #223043;
   border-radius: 8px;
+  white-space: pre-line;
+  line-height: 1.7;
 }
 
 .web-status:empty {

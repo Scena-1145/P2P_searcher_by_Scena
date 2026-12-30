@@ -16,6 +16,7 @@ const state = {
   pageSize: 20,
   total: 0,
   seq: 0, // 搜索请求序号：丢弃过期的异步结果
+  webAbort: null, // 当前联网搜索的 AbortController
 };
 
 const KIND_LABEL = { magnet: "磁力", torrent: "种子", ed2k: "eD2k" };
@@ -212,22 +213,87 @@ function renderWebPages(pages, query) {
 }
 
 async function doWebSearch(q, seq) {
-  $("web-status").innerHTML = `正在联网搜索「${escapeHtml(q)}」…（并行调用 Bing / 百度 / 360 搜索，并嗅探结果页）`;
+  // 新的搜索开始：取消上一次还没结束的流
+  if (state.webAbort) state.webAbort.abort();
+  const controller = new AbortController();
+  state.webAbort = controller;
+
+  const lines = [];
+  const renderLines = () => {
+    $("web-status").textContent = lines.join("\n");
+  };
+
   $("web-resources").innerHTML = "";
   $("web-pages").innerHTML = "";
   $("web-res-title").hidden = true;
   $("web-pages-title").hidden = true;
+
+  lines.push(`联网搜索「${q}」：并发查询 Bing / 百度 / 360 …`);
+  renderLines();
   showProgress();
 
   try {
-    const res = await fetch(`/api/websearch?q=${encodeURIComponent(q)}`);
-    const data = await res.json();
-    if (seq !== state.seq) return; // 已有更新的搜索，丢弃旧结果
-    if (data.error) throw new Error(data.error);
+    const res = await fetch(`/api/websearch/stream?q=${encodeURIComponent(q)}`, {
+      signal: controller.signal,
+    });
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
 
-    renderWebStatus(data);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalData = null;
 
-    const resources = data.resources || [];
+    const handleEvent = (evt) => {
+      if (evt.type === "engine_done") {
+        lines.push(
+          evt.ok
+            ? `✓ ${evt.name}：${evt.count} 条结果`
+            : `✗ ${evt.name}：请求失败（${evt.error || "未知错误"}）`,
+        );
+        renderLines();
+      } else if (evt.type === "sniff_start") {
+        lines.push(`嗅探 ${evt.total} 个结果页（查找 magnet / .torrent / ed2k）…`);
+        renderLines();
+      } else if (evt.type === "sniff_page") {
+        lines.push(
+          evt.error
+            ? `  · [${evt.index}/${evt.total}] ${sourceHost(evt.url)} → 抓取失败（${evt.error}）`
+            : `  · [${evt.index}/${evt.total}] ${sourceHost(evt.url)} → 嗅探到 ${evt.found} 条`,
+        );
+        renderLines();
+      } else if (evt.type === "sniff_done") {
+        lines.push(`✓ 嗅探完成，共发现 ${evt.total} 个资源链接`);
+        renderLines();
+      } else if (evt.type === "done") {
+        finalData = evt;
+      } else if (evt.type === "error") {
+        throw new Error(evt.message || "搜索出错");
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (seq !== state.seq) {
+        await reader.cancel();
+        return;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop();
+      for (const chunk of chunks) {
+        const dataLine = chunk.split("\n").find((line) => line.startsWith("data:"));
+        if (!dataLine) continue;
+        handleEvent(JSON.parse(dataLine.slice(5).trim()));
+      }
+    }
+
+    if (seq !== state.seq) return;
+    if (!finalData) throw new Error("没有收到完整的搜索结果");
+
+    renderWebStatus(finalData);
+
+    const resources = finalData.resources || [];
     $("web-res-title").hidden = false;
     $("web-res-title").innerHTML = `联网嗅探到的资源 <span class="count">(${resources.length})</span>`;
     renderResourceList(
@@ -237,12 +303,12 @@ async function doWebSearch(q, seq) {
       "本次搜索结果页里没有嗅探到资源链接（magnet / .torrent / eD2k）",
     );
 
-    const pages = data.results || [];
+    const pages = finalData.results || [];
     $("web-pages-title").hidden = false;
     $("web-pages-title").innerHTML = `网页搜索结果 <span class="count">(${pages.length})</span>`;
     renderWebPages(pages, q);
   } catch (err) {
-    if (seq !== state.seq) return;
+    if (seq !== state.seq || err.name === "AbortError") return;
     $("web-status").innerHTML = `<span class="err">联网搜索失败：${escapeHtml(err.message)}</span>`;
   } finally {
     hideProgress();

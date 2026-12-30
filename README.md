@@ -59,6 +59,7 @@ python crawler/crawler.py --selftest    # 离线自测，不访问网络
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/websearch?q=&engines=&limit=&sniff=` | 联网搜索：调用搜索引擎 + 嗅探结果页（`engines` 可选 `bing,baidu,so360`；`sniff` 为嗅探页数，默认 6）|
+| GET | `/api/websearch/stream?q=` | SSE 流式联网搜索：实时推送各引擎完成 / 每个嗅探页的进度（搜索页用的就是这个，实时显示在状态栏）|
 | GET | `/api/engines` | 列出已接入的搜索引擎 |
 | GET | `/api/search?q=&kind=&sort=&page=&pageSize=` | 模糊搜索本地索引（`sort`：`relevance` 默认 / `time` / `size` / `name`）|
 | GET | `/api/stats` | 本地索引概况（总条数、类型分布、来源数、更新时间）|

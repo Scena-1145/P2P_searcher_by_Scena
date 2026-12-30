@@ -8,6 +8,7 @@
     GET  /               前端搜索页（index.html / style.css / app.js）
     GET  /api/search     搜索本地索引：?q=&kind=&sort=&page=&pageSize=
     GET  /api/websearch  联网搜索（直接调用搜索引擎 + 嗅探结果页）：?q=&engines=&limit=&sniff=
+    GET  /api/websearch/stream  SSE 流式联网搜索（实时推送每个引擎 / 每个嗅探页的进度）
     GET  /api/engines    列出已接入的搜索引擎
     GET  /api/stats      索引概况
     POST /api/crawl      触发嗅探：{"urls": ["https://..."], "limit": 100, "delay": 0.5}
@@ -232,7 +233,52 @@ class Handler(SimpleHTTPRequestHandler):
             )
             return self._json(result)
 
+        if url.path == "/api/websearch/stream":
+            return self._handle_websearch_stream(url)
+
         return super().do_GET()
+
+    def _handle_websearch_stream(self, url) -> None:
+        """SSE 流式联网搜索：每完成一个引擎 / 嗅探一个页面就推一条事件。"""
+        qs = parse_qs(url.query)
+        q = (qs.get("q") or [""])[0].strip()
+        if not q:
+            return self._json({"error": "缺少 q 参数"}, 400)
+
+        raw_engines = (qs.get("engines") or [""])[0].strip()
+        engine_ids = [e.strip() for e in raw_engines.split(",") if e.strip()] or None
+        try:
+            per_engine = int((qs.get("limit") or ["10"])[0])
+            sniff_limit = int((qs.get("sniff") or ["6"])[0])
+        except ValueError:
+            per_engine, sniff_limit = 10, 6
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        def emit(event: dict) -> None:
+            try:
+                payload = json.dumps(event, ensure_ascii=False)
+                self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        try:
+            emit({"type": "start", "query": q})
+            result = engines.web_search(
+                q,
+                engine_ids=engine_ids,
+                per_engine=max(1, min(per_engine, 20)),
+                sniff_limit=max(0, min(sniff_limit, 10)),
+                on_event=emit,
+            )
+            emit({"type": "done", **result})
+        except Exception as exc:  # noqa: BLE001
+            emit({"type": "error", "message": str(exc)})
 
     def do_POST(self) -> None:  # noqa: N802
         url = urlparse(self.path)
