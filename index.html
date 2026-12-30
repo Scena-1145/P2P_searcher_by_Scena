@@ -41,7 +41,6 @@
           <button id="nav-sniff" class="nav-btn" type="button">嗅探</button>
         </nav>
         <div class="header-actions">
-          <div id="stats" class="stats">索引加载中…</div>
           <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换主题" title="主题：跟随系统">
             <svg class="icon icon-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="2" y="3" width="20" height="14" rx="2" />
@@ -87,6 +86,9 @@
         </select>
         <button id="btn-search" class="sweep-btn" type="button"><span>搜索</span></button>
       </section>
+
+      <!-- 索引概况（从 Header 挪到搜索框下面）-->
+      <div id="stats" class="stats-line">索引加载中…</div>
 
       <!-- 联网搜索：直接调用搜索引擎 + 嗅探结果页 -->
       <section id="web-section">

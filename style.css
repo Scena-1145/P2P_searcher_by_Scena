@@ -276,17 +276,21 @@ h1 small {
   transform: scale(0.96);
 }
 
-.stats {
-  flex: none;
-  max-width: 44vw;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* 索引概况：搜索框下面的一行小字 */
+.stats-line {
+  margin-top: -2px;
+  padding: 0 6px;
   font-size: 0.75rem;
+  line-height: 1.6;
   color: var(--md-on-surface-variant);
+  word-break: break-word;
 }
 
-/* Header 右侧：统计 + 主题切换（M3 icon button） */
+.stats-line:empty {
+  display: none;
+}
+
+/* Header 右侧：主题切换（M3 icon button） */
 .header-actions {
   flex: none;
   display: flex;
@@ -331,10 +335,6 @@ h1 small {
 
 @media (max-width: 640px) {
   .brand small {
-    display: none;
-  }
-
-  .stats {
     display: none;
   }
 
@@ -1160,24 +1160,28 @@ body::-webkit-scrollbar {
   box-shadow:
     0 1px 3px rgb(0 0 0 / 0.16),
     0 6px 20px rgb(0 0 0 / 0.14);
+  /* 关闭时直接 display: none（visibility:hidden 仍占溢出区域，窄屏会把页面撑出横向滚动）*/
+  display: none;
   opacity: 0;
-  visibility: hidden;
   transform: translateY(-6px) scale(0.98);
   transform-origin: top center;
-  /* 收起时 visibility 延后 0.12s 再隐藏（保留淡出）；展开时用 .open 里的过渡列表（无 visibility）→ 立即可见，搜索框/菜单项才能 focus */
-  transition:
-    opacity 0.12s ease,
-    transform 0.12s ease,
-    visibility 0s linear 0.12s;
-}
-
-.md-menu.open {
-  opacity: 1;
-  visibility: visible;
-  transform: none;
   transition:
     opacity 0.12s ease,
     transform 0.12s ease;
+}
+
+.md-menu.open {
+  display: flex;
+  opacity: 1;
+  transform: none;
+}
+
+/* 首次显示时的入场动画（不需要 visibility 过渡，元素已可 focus）*/
+@starting-style {
+  .md-menu.open {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
 }
 
 .md-menu-item {
@@ -1248,23 +1252,26 @@ body::-webkit-scrollbar {
   box-shadow:
     0 1px 3px rgb(0 0 0 / 0.16),
     0 6px 20px rgb(0 0 0 / 0.14);
+  display: none;
   opacity: 0;
-  visibility: hidden;
   transform: translateY(-6px) scale(0.98);
   transform-origin: top left;
   transition:
     opacity 0.12s ease,
-    transform 0.12s ease,
-    visibility 0s linear 0.12s;
+    transform 0.12s ease;
 }
 
 .type-panel.open {
+  display: flex;
   opacity: 1;
-  visibility: visible;
   transform: none;
-  transition:
-    opacity 0.12s ease,
-    transform 0.12s ease;
+}
+
+@starting-style {
+  .type-panel.open {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
 }
 
 /* 悬浮窗内的搜索框 */
