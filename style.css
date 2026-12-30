@@ -446,14 +446,14 @@ button:disabled {
 
 /* ---- 其他填充色按钮：hover 时把「下一层底色」从左扫入 ----
    用 isolation + 负 z-index 把蒙版压在按钮底色之上、文字之下，不用改 HTML（导航、扫入按钮除外）*/
-button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item),
+button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item):not(.type-chip):not(.type-group-name),
 .item-actions a {
   position: relative;
   overflow: hidden;
   isolation: isolate;
 }
 
-button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item)::before,
+button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item):not(.type-chip):not(.type-group-name)::before,
 .item-actions a::before {
   content: "";
   position: absolute;
@@ -464,7 +464,7 @@ button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item)::before,
   transition: transform 0.5s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item):not(:disabled):hover::before,
+button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item):not(.type-chip):not(.type-group-name):not(:disabled):hover::before,
 .item-actions a:hover::before {
   transform: translateX(0);
 }
@@ -1164,16 +1164,20 @@ body::-webkit-scrollbar {
   visibility: hidden;
   transform: translateY(-6px) scale(0.98);
   transform-origin: top center;
+  /* 收起时 visibility 延后 0.12s 再隐藏（保留淡出）；展开时用 .open 里的过渡列表（无 visibility）→ 立即可见，搜索框/菜单项才能 focus */
   transition:
     opacity 0.12s ease,
     transform 0.12s ease,
-    visibility 0.12s;
+    visibility 0s linear 0.12s;
 }
 
 .md-menu.open {
   opacity: 1;
   visibility: visible;
   transform: none;
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
 }
 
 .md-menu-item {
@@ -1220,4 +1224,157 @@ body::-webkit-scrollbar {
 
 .md-menu-item.selected .md-menu-check {
   opacity: 1;
+}
+
+/* ===== 13. 文件类型悬浮窗（分类 + 后缀链 + 搜索）===== */
+.type-picker {
+  position: relative;
+  display: inline-block;
+}
+
+.type-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(430px, 88vw);
+  max-height: min(70vh, 460px);
+  padding: 12px;
+  border-radius: var(--md-shape-l);
+  background: var(--md-surface-container-high);
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.16),
+    0 6px 20px rgb(0 0 0 / 0.14);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-6px) scale(0.98);
+  transform-origin: top left;
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease,
+    visibility 0s linear 0.12s;
+}
+
+.type-panel.open {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
+}
+
+/* 悬浮窗内的搜索框 */
+.type-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 2.75rem;
+  padding: 0 14px;
+  border-radius: var(--md-shape-full);
+  background: var(--md-surface-container-highest);
+}
+
+.type-search-icon {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--md-on-surface-variant);
+}
+
+.type-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--md-on-surface);
+  font-family: inherit;
+  font-size: 0.875rem;
+  outline: none;
+}
+
+.type-search input::placeholder {
+  color: var(--md-on-surface-variant);
+}
+
+.type-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+
+.type-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 分类名本身就是按钮：点它 = 选整个分类 */
+.type-group-name {
+  align-self: flex-start;
+  height: 1.75rem;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--md-shape-full);
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition:
+    background-color 0.15s linear,
+    color 0.15s linear;
+}
+
+.type-group-name:hover {
+  background: var(--md-state-hover);
+  color: var(--md-on-surface);
+}
+
+.type-group-name.active {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.type-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.type-chip {
+  height: 1.75rem;
+  padding: 0 10px;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-s);
+  background: transparent;
+  color: var(--md-on-surface);
+  font-family: inherit;
+  font-size: 0.75rem;
+  letter-spacing: 0;
+  cursor: pointer;
+  transition:
+    background-color 0.15s linear,
+    color 0.15s linear,
+    border-color 0.15s linear;
+}
+
+.type-chip:hover {
+  background: var(--md-state-hover);
+}
+
+.type-chip.active {
+  background: var(--md-primary);
+  border-color: transparent;
+  color: var(--md-on-primary);
 }

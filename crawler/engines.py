@@ -419,14 +419,14 @@ def web_search(
 
 # ===== 多关键字搜索 =====
 MAX_KEYWORDS = 5
-# 分隔符：空白 / 逗号 / 顿号 / 分号；顺便把用户习惯写的 " or " 也当分隔符（多关键字是同义词，不是布尔 OR）
-_KEYWORD_SEP_RE = re.compile(r"\s+(?:or|OR)\s+|[\s,，、;；]+")
+# 分隔符：下划线 / 空白 / 逗号 / 顿号 / 分号；顺便把用户习惯写的 " or " 也当分隔符（多关键字是同义词，不是布尔 OR）
+_KEYWORD_SEP_RE = re.compile(r"\s+(?:or|OR)\s+|[\s,，、;；_]+")
 
 
 def split_keywords(query: str, limit: int = MAX_KEYWORDS) -> list[str]:
-    """把查询串按空白 / 逗号 / 顿号 / 分号拆成多个关键字（去重、限量）。
+    """把查询串按 下划线 / 空白 / 逗号 / 顿号 / 分号 拆成多个关键字（去重、限量）。
 
-    例："ubuntu 24.04, iso" → ["ubuntu", "24.04", "iso"]
+    例："ubuntu_24.04_iso" → ["ubuntu", "24.04", "iso"]
     """
     seen: set[str] = set()
     keywords: list[str] = []

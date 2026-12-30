@@ -6,7 +6,8 @@
 
 提供:
     GET  /               前端搜索页（index.html / style.css / app.js）
-    GET  /api/search     搜索本地索引（多关键字 AND，容错模糊匹配）：?q=&kind=&sort=&page=&pageSize=
+    GET  /api/search     搜索本地索引（多关键字 AND，容错模糊匹配；按文件类型/后缀筛选）：?q=&type=&ext=&sort=&page=&pageSize=
+    GET  /api/filetypes  文件类型分类表（分类 + 后缀），给前端「类型」悬浮窗用
     GET  /api/websearch  联网搜索（直接调用搜索引擎 + 嗅探结果页；多关键字逐个查再合并去重）：?q=&engines=&limit=&sniff=
     GET  /api/websearch/stream  SSE 流式联网搜索（实时推送每个引擎 / 每个嗅探页的进度）
     GET  /api/engines    列出已接入的搜索引擎
@@ -26,7 +27,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from crawler import crawler, engines
+from crawler import crawler, engines, filetypes
 
 ROOT = Path(__file__).resolve().parent
 INDEX = ROOT / "data" / "index.json"
@@ -110,13 +111,13 @@ def fuzzy_score(tokens: list[str], item: dict) -> float:
     return sum(scores) / len(tokens) + 0.15  # 全部命中的加成
 
 
-def search_items(q: str, kind: str, sort: str, page: int, page_size: int) -> dict:
-    """模糊搜索 + 类型过滤 + 排序 + 分页。"""
+def search_items(q: str, type_id: str, ext: str, sort: str, page: int, page_size: int) -> dict:
+    """模糊搜索 + 文件类型筛选（分类 / 后缀）+ 排序 + 分页。"""
     data = load_index()
     items = data.get("items", [])
 
-    if kind and kind != "all":
-        items = [i for i in items if i.get("kind") == kind]
+    if (type_id and type_id != "all") or ext:
+        items = [i for i in items if filetypes.matches(i.get("name", ""), type_id, ext)]
 
     tokens = [t for t in normalize_text(q).split() if t]
     scored: list[tuple[float, dict]] = []
@@ -144,25 +145,32 @@ def search_items(q: str, kind: str, sort: str, page: int, page_size: int) -> dic
     page = max(page, 1)
     page_size = max(1, min(page_size, 200))
     start = (page - 1) * page_size
+    page_items = []
+    for _, item in scored[start : start + page_size]:
+        name = item.get("name", "")
+        # 补上文件后缀 / 所属文件类型，方便前端展示
+        page_items.append({**item, "ext": filetypes.extension_of(name), "category": filetypes.category_of(name)})
     return {
         "total": total,
         "page": page,
         "pageSize": page_size,
         "keywords": tokens,
-        "items": [item for _, item in scored[start : start + page_size]],
+        "type": type_id or "all",
+        "ext": ext or "",
+        "items": page_items,
     }
 
 
 def stats() -> dict:
     data = load_index()
     items = data.get("items", [])
-    kinds: dict[str, int] = {}
+    categories: dict[str, int] = {}
     for item in items:
-        k = item.get("kind") or "unknown"
-        kinds[k] = kinds.get(k, 0) + 1
+        cid = filetypes.category_of(item.get("name", ""))
+        categories[cid] = categories.get(cid, 0) + 1
     return {
         "total": len(items),
-        "kinds": kinds,
+        "categories": categories,
         "sources": len(data.get("sources", [])),
         "generatedAt": data.get("generated_at") or "",
     }
@@ -204,12 +212,16 @@ class Handler(SimpleHTTPRequestHandler):
                 page, page_size = 1, 20
             result = search_items(
                 q=(qs.get("q") or [""])[0],
-                kind=(qs.get("kind") or ["all"])[0],
+                type_id=(qs.get("type") or ["all"])[0],
+                ext=(qs.get("ext") or [""])[0],
                 sort=(qs.get("sort") or ["relevance"])[0],
                 page=page,
                 page_size=page_size,
             )
             return self._json(result)
+
+        if url.path == "/api/filetypes":
+            return self._json({"categories": filetypes.all_categories()})
 
         if url.path == "/api/stats":
             return self._json(stats())

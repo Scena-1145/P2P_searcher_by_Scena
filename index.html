@@ -75,14 +75,10 @@
             <circle cx="11" cy="11" r="7" />
             <path d="m20 20-3.5-3.5" />
           </svg>
-          <input type="text" id="q" placeholder="输入关键词，空格分隔多个关键字（全部命中），例如：ubuntu 24.04 iso" autocomplete="off" />
+          <input type="text" id="q" placeholder="输入关键词，多个关键字用 _ 连接（全部命中），例如：ubuntu_24.04_iso" autocomplete="off" />
         </div>
-        <select id="kind" title="类型筛选">
-          <option value="all">全部类型</option>
-          <option value="magnet">磁力链接</option>
-          <option value="torrent">种子文件</option>
-          <option value="ed2k">eD2k</option>
-        </select>
+        <!-- 文件类型筛选：点击弹出悬浮窗（分类 + 后缀 + 搜索），由 app.js 构建 -->
+        <div id="type-picker" class="type-picker" title="文件类型筛选"></div>
         <select id="sort" title="排序方式">
           <option value="relevance">相关度</option>
           <option value="time">最新收录</option>

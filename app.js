@@ -10,7 +10,8 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   q: "",
-  kind: "all",
+  typeId: "all", // 文件类型分类（video/audio/...）或 all
+  ext: "", // 具体后缀（优先于分类）
   sort: "relevance",
   page: 1,
   pageSize: 20,
@@ -86,10 +87,12 @@ async function loadStats() {
     const s = await res.json();
     const parts = [`索引 ${s.total} 条`];
     if (s.sources) parts.push(`${s.sources} 个来源`);
-    const kinds = Object.entries(s.kinds || {})
-      .map(([k, v]) => `${KIND_LABEL[k] || k} ${v}`)
+    const cats = Object.entries(s.categories || {})
+      .filter(([, v]) => v > 0)
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `${typeName(k)} ${v}`)
       .join(" / ");
-    if (kinds) parts.push(kinds);
+    if (cats) parts.push(cats);
     if (s.generatedAt) parts.push(`更新于 ${formatTime(s.generatedAt)}`);
     $("stats").textContent = parts.join(" · ");
     $("stats").title = parts.join(" · ");
@@ -374,7 +377,6 @@ function renderLocalResults(items) {
 async function doSearch(page = 1, skipWeb = false) {
   state.page = page;
   state.q = $("q").value.trim();
-  state.kind = $("kind").value;
   state.sort = $("sort").value;
   const seq = ++state.seq;
 
@@ -387,7 +389,8 @@ async function doSearch(page = 1, skipWeb = false) {
 
   const params = new URLSearchParams({
     q: state.q,
-    kind: state.kind,
+    type: state.typeId,
+    ext: state.ext,
     sort: state.sort,
     page: String(state.page),
     pageSize: String(state.pageSize),
@@ -524,7 +527,6 @@ $("btn-search").onclick = () => doSearch(1);
 $("q").addEventListener("keydown", (e) => {
   if (e.key === "Enter") doSearch(1);
 });
-$("kind").onchange = () => doSearch(1, true);
 $("sort").onchange = () => doSearch(1, true);
 $("btn-crawl").onclick = doCrawl;
 
@@ -601,7 +603,7 @@ applyTheme(getThemeMode());
 // ===== M3 下拉选择（自绘菜单，替换原生 <select> 弹出层）=====
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-function makeIcon(path, className) {
+function makeIcon(paths, className) {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("fill", "none");
@@ -611,9 +613,12 @@ function makeIcon(path, className) {
   svg.setAttribute("stroke-linejoin", "round");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("class", className);
-  const p = document.createElementNS(SVG_NS, "path");
-  p.setAttribute("d", path);
-  svg.appendChild(p);
+  for (const d of String(paths).split("|")) {
+    if (!d.trim()) continue;
+    const p = document.createElementNS(SVG_NS, "path");
+    p.setAttribute("d", d.trim());
+    svg.appendChild(p);
+  }
   return svg;
 }
 
@@ -748,10 +753,182 @@ function enhanceSelect(select) {
   syncValue();
 }
 
+// ===== 文件类型筛选（悬浮窗：分类 + 后缀 + 搜索）=====
+let FILE_TYPES = [];
+
+function typeName(id) {
+  const hit = FILE_TYPES.find((c) => c.id === id);
+  return hit ? hit.name : id;
+}
+
+async function loadFileTypes() {
+  try {
+    const res = await fetch("/api/filetypes");
+    const data = await res.json();
+    FILE_TYPES = data.categories || [];
+  } catch {
+    FILE_TYPES = [];
+  }
+  buildTypePicker();
+}
+
+function buildTypePicker() {
+  const host = $("type-picker");
+  if (!host) return;
+  host.classList.add("md-select", "type-picker");
+  host.innerHTML = "";
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "md-select-btn";
+  btn.setAttribute("aria-haspopup", "dialog");
+  btn.setAttribute("aria-expanded", "false");
+  const labelEl = document.createElement("span");
+  labelEl.className = "md-select-value";
+  btn.append(labelEl, makeIcon("m6 9 6 6 6-6", "md-select-caret"));
+  host.appendChild(btn);
+
+  const panel = document.createElement("div");
+  panel.className = "type-panel";
+
+  // 悬浮窗里的搜索框
+  const searchWrap = document.createElement("label");
+  searchWrap.className = "type-search";
+  searchWrap.appendChild(makeIcon("M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12Z|m21 21-4.35-4.35", "type-search-icon"));
+  const searchInput = document.createElement("input");
+  searchInput.type = "text";
+  searchInput.placeholder = "搜索类型或后缀，如 视频 / mp4";
+  searchInput.autocomplete = "off";
+  searchInput.addEventListener("input", () => renderList(searchInput.value));
+  searchWrap.appendChild(searchInput);
+  panel.appendChild(searchWrap);
+
+  const list = document.createElement("div");
+  list.className = "type-list";
+  panel.appendChild(list);
+  host.appendChild(panel);
+
+  function setLabel() {
+    if (state.ext) {
+      labelEl.textContent = `${typeName(state.typeId)} · ${state.ext}`;
+    } else if (state.typeId && state.typeId !== "all") {
+      labelEl.textContent = typeName(state.typeId);
+    } else {
+      labelEl.textContent = "全部类型";
+    }
+  }
+
+  function makeChip(text, className, onClick) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = className;
+    b.textContent = text;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  function renderList(query) {
+    const q = (query || "").trim().toLowerCase();
+    list.innerHTML = "";
+
+    // 「全部类型」
+    const allGroup = document.createElement("div");
+    allGroup.className = "type-group";
+    allGroup.appendChild(
+      makeChip("全部类型", `type-chip${state.typeId === "all" ? " active" : ""}`, () => pick("all", "")),
+    );
+    list.appendChild(allGroup);
+
+    for (const cat of FILE_TYPES) {
+      const nameHit = !q || cat.name.toLowerCase().includes(q) || cat.id.includes(q);
+      const exts = (cat.exts || []).filter((e) => nameHit || e.includes(q));
+      if (q && !nameHit && exts.length === 0) continue;
+
+      const group = document.createElement("div");
+      group.className = "type-group";
+      group.appendChild(
+        makeChip(cat.name, `type-group-name${state.typeId === cat.id && !state.ext ? " active" : ""}`, () =>
+          pick(cat.id, ""),
+        ),
+      );
+      if (exts.length) {
+        const chips = document.createElement("div");
+        chips.className = "type-chips";
+        for (const ext of exts) {
+          const active = state.typeId === cat.id && state.ext === ext;
+          chips.appendChild(makeChip(ext, `type-chip${active ? " active" : ""}`, () => pick(cat.id, ext)));
+        }
+        group.appendChild(chips);
+      }
+      list.appendChild(group);
+    }
+  }
+
+  function pick(typeId, ext) {
+    state.typeId = typeId || "all";
+    state.ext = ext || "";
+    setLabel();
+    close();
+    doSearch(1, true);
+  }
+
+  function isOpen() {
+    return panel.classList.contains("open");
+  }
+
+  function open() {
+    if (isOpen()) return;
+    host.classList.add("open");
+    panel.classList.add("open");
+    btn.setAttribute("aria-expanded", "true");
+    searchInput.value = "";
+    renderList("");
+    // 窄屏时别撞到右边缘
+    panel.style.left = "0px";
+    const overflow = panel.getBoundingClientRect().right - (window.innerWidth - 8);
+    if (overflow > 0) panel.style.left = `${-overflow}px`;
+    searchInput.focus({ preventScroll: true });
+  }
+
+  function close(returnFocus) {
+    if (!isOpen()) return;
+    host.classList.remove("open");
+    panel.classList.remove("open");
+    btn.setAttribute("aria-expanded", "false");
+    panel.style.left = "0px";
+    if (returnFocus) btn.focus();
+  }
+
+  btn.addEventListener("click", () => {
+    if (isOpen()) close();
+    else open();
+  });
+  panel.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close(true);
+    }
+  });
+
+  // 点外面 / 页面滚动 / 改窗口尺寸收起（悬浮窗内部列表自己滚不算）
+  document.addEventListener("pointerdown", (e) => {
+    if (isOpen() && !host.contains(e.target)) close();
+  });
+  window.addEventListener(
+    "scroll",
+    (e) => {
+      if (isOpen() && !panel.contains(e.target)) close();
+    },
+    true,
+  );
+  window.addEventListener("resize", () => close());
+
+  setLabel();
+}
+
 // ===== 初始化 =====
-enhanceSelect($("kind"));
+loadFileTypes().then(() => loadStats());
 enhanceSelect($("sort"));
-loadStats();
 doSearch(1);
 showPage(location.hash === "#sniff" ? "sniff" : "p2p");
 window.addEventListener("hashchange", () => {
