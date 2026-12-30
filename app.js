@@ -115,7 +115,7 @@ function renderResults(items) {
 
   if (!items || items.length === 0) {
     box.innerHTML = `<div class="empty">${
-      state.q ? "没有匹配的结果，换个关键词试试" : "索引为空 —— 在下方粘贴页面地址，点「抓取并入库」开始嗅探"
+      state.q ? "没有匹配的结果，换个关键词试试" : "索引为空 —— 切换到「嗅探」页添加来源，抓取并入库后再回来搜索"
     }</div>`;
     return;
   }
@@ -223,6 +223,7 @@ async function doCrawl() {
     const failed = (data.pages || []).filter((p) => p.error).length;
     $("crawl-status").textContent =
       `完成：新增 ${data.added} 条，索引共 ${data.total} 条` + (failed ? `，${failed} 个页面失败` : "");
+    renderCrawlResults(data);
     await loadStats();
     await doSearch(1);
   } catch (err) {
@@ -232,7 +233,45 @@ async function doCrawl() {
   }
 }
 
+// ===== 嗅探结果 =====
+function renderCrawlResults(data) {
+  const box = $("crawl-results");
+  box.innerHTML = "";
+  for (const page of data.pages || []) {
+    const row = document.createElement("div");
+    row.className = "crawl-item";
+    const url = document.createElement("div");
+    url.textContent = page.url;
+    const detail = document.createElement("div");
+    if (page.error) {
+      detail.innerHTML = `<span class="err">抓取失败：</span>${escapeHtml(page.error)}`;
+    } else {
+      detail.textContent = `嗅探 ${page.found} 条，新增 ${page.added} 条`;
+    }
+    row.append(url, detail);
+    box.appendChild(row);
+  }
+}
+
+// ===== 页面切换（顶栏按钮）=====
+let currentPage = "p2p";
+
+function showPage(name) {
+  const page = name === "sniff" ? "sniff" : "p2p";
+  const changed = page !== currentPage;
+  currentPage = page;
+
+  for (const id of ["p2p", "sniff"]) {
+    $(`page-${id}`).classList.toggle("active", id === page);
+    $(`nav-${id}`).classList.toggle("active", id === page);
+  }
+  if (location.hash !== `#${page}`) history.replaceState(null, "", `#${page}`);
+  if (page === "p2p" && changed) doSearch(state.page);
+}
+
 // ===== 事件绑定 =====
+$("nav-p2p").onclick = () => showPage("p2p");
+$("nav-sniff").onclick = () => showPage("sniff");
 $("btn-search").onclick = () => doSearch(1);
 $("q").addEventListener("keydown", (e) => {
   if (e.key === "Enter") doSearch(1);
@@ -244,3 +283,7 @@ $("btn-crawl").onclick = doCrawl;
 // ===== 初始化 =====
 loadStats();
 doSearch(1);
+showPage(location.hash === "#sniff" ? "sniff" : "p2p");
+window.addEventListener("hashchange", () => {
+  showPage(location.hash === "#sniff" ? "sniff" : "p2p");
+});
