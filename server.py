@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import threading
 from datetime import datetime
+from difflib import SequenceMatcher
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -39,31 +41,107 @@ def load_index() -> dict:
     return index
 
 
+# ===== 模糊搜索打分 =====
+_SEP_RE = re.compile(r"[\s\-_./\\|:,，、()（）\[\]【】]+")
+
+
+def normalize_text(text: str) -> str:
+    """小写并把常见分隔符统一成空格，便于模糊匹配。"""
+    return _SEP_RE.sub(" ", (text or "").lower()).strip()
+
+
+def _subsequence_in_windows(token: str, words: list[str], max_span: int = 2) -> bool:
+    """在相邻 1~2 个单词拼成的片段里做子序列匹配，避免跨整句乱配。"""
+    for i in range(len(words)):
+        for span in range(1, max_span + 1):
+            if i + span > len(words):
+                break
+            joined = "".join(words[i : i + span])
+            it = iter(joined)
+            if all(ch in it for ch in token):
+                return True
+    return False
+
+
+def token_score(token: str, haystack: str, words: list[str]) -> float:
+    """单个查询词在目标文本中的匹配得分（0~1）。"""
+    if not token:
+        return 0.0
+    # 完整词命中（如 "iso" → "…ubuntu 24 04 desktop amd64 iso"）
+    if token in words:
+        return 1.0
+    # 完整子串
+    if token in haystack:
+        return 0.9 + 0.1 * min(1.0, len(token) / max(len(haystack), 1))
+    # 词前缀（如 "ubu" → "ubuntu"）
+    if any(word.startswith(token) for word in words):
+        return 0.85
+    # 相邻词子序列（如 "ub24" → "ubuntu 24"）；短词容易误命中，只对 4 字符以上启用
+    if len(token) >= 4 and _subsequence_in_windows(token, words):
+        return 0.55
+    # 相似度（拼写错误，如 "ubunut" → "ubuntu"）；短词误伤率高，仅 3 字符以上启用
+    if len(token) >= 3:
+        best = 0.0
+        for word in words:
+            if len(word) < 2 or abs(len(word) - len(token)) > max(3, len(token)):
+                continue
+            ratio = SequenceMatcher(None, token, word).ratio()
+            if ratio > best:
+                best = ratio
+        if best >= 0.62:
+            return 0.5 * best
+    return 0.0
+
+
+def fuzzy_score(tokens: list[str], item: dict) -> float:
+    """整条记录对查询词的得分；0 表示不匹配。"""
+    haystack = normalize_text(f"{item.get('name', '')} {item.get('link', '')}")
+    if not haystack or not tokens:
+        return 0.0
+    words = haystack.split()
+    scores = [token_score(token, haystack, words) for token in tokens]
+    matched = sum(1 for s in scores if s > 0)
+    if matched == 0:
+        return 0.0
+    if matched < len(tokens) and matched / len(tokens) < 0.6:
+        return 0.0  # 多词只中一小半，视为噪声
+    score = sum(scores) / len(tokens)
+    if matched == len(tokens):
+        score += 0.15  # 全部命中的加成
+    return score
+
+
 def search_items(q: str, kind: str, sort: str, page: int, page_size: int) -> dict:
-    """按关键词（空格分词，全部命中）/ 类型过滤，排序后分页返回。"""
+    """模糊搜索 + 类型过滤 + 排序 + 分页。"""
     data = load_index()
     items = data.get("items", [])
-
-    tokens = [t for t in (q or "").lower().split() if t]
-    if tokens:
-
-        def match(item: dict) -> bool:
-            haystack = f"{item.get('name', '')} {item.get('link', '')}".lower()
-            return all(t in haystack for t in tokens)
-
-        items = [i for i in items if match(i)]
 
     if kind and kind != "all":
         items = [i for i in items if i.get("kind") == kind]
 
-    if sort == "size":
-        items = sorted(items, key=lambda i: i.get("size") or 0, reverse=True)
-    elif sort == "name":
-        items = sorted(items, key=lambda i: (i.get("name") or "").lower())
-    else:  # time（默认）
-        items = sorted(items, key=lambda i: i.get("added_at") or "", reverse=True)
+    tokens = [t for t in normalize_text(q).split() if t]
+    scored: list[tuple[float, dict]] = []
+    if tokens:
+        for item in items:
+            score = fuzzy_score(tokens, item)
+            if score > 0:
+                scored.append((score, item))
+    else:
+        scored = [(0.0, item) for item in items]
 
-    total = len(items)
+    def added_at(it: dict) -> str:
+        return it.get("added_at") or ""
+
+    if sort == "size":
+        scored.sort(key=lambda pair: (pair[1].get("size") or 0, added_at(pair[1])), reverse=True)
+    elif sort == "name":
+        scored.sort(key=lambda pair: (pair[1].get("name") or "").lower())
+    elif sort == "time" or not tokens:
+        scored.sort(key=lambda pair: added_at(pair[1]), reverse=True)
+    else:  # relevance（默认）：先按相关度，再按时间
+        scored.sort(key=lambda pair: (pair[0], added_at(pair[1])), reverse=True)
+
+    total = len(scored)
     page = max(page, 1)
     page_size = max(1, min(page_size, 200))
     start = (page - 1) * page_size
@@ -71,7 +149,7 @@ def search_items(q: str, kind: str, sort: str, page: int, page_size: int) -> dic
         "total": total,
         "page": page,
         "pageSize": page_size,
-        "items": items[start : start + page_size],
+        "items": [item for _, item in scored[start : start + page_size]],
     }
 
 
@@ -120,7 +198,7 @@ class Handler(SimpleHTTPRequestHandler):
             result = search_items(
                 q=(qs.get("q") or [""])[0],
                 kind=(qs.get("kind") or ["all"])[0],
-                sort=(qs.get("sort") or ["time"])[0],
+                sort=(qs.get("sort") or ["relevance"])[0],
                 page=page,
                 page_size=page_size,
             )

@@ -18,6 +18,12 @@
     <div id="stats" class="stats">索引加载中…</div>
   </header>
 
+  <!-- Material 线性进度条（indeterminate，加载中时显示）-->
+  <div id="linear-progress" class="m3-progress indeterminate" role="progressbar" aria-label="加载中" hidden>
+    <div class="bar primary"><span class="bar-inner"></span></div>
+    <div class="bar secondary"><span class="bar-inner"></span></div>
+  </div>
+
   <main>
     <!-- ===== Page 1：P2P 搜索 ===== -->
     <section id="page-p2p" class="page active">
@@ -30,6 +36,7 @@
           <option value="ed2k">eD2k</option>
         </select>
         <select id="sort" title="排序方式">
+          <option value="relevance">相关度</option>
           <option value="time">最新收录</option>
           <option value="size">按大小</option>
           <option value="name">按名称</option>

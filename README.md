@@ -38,7 +38,9 @@ python server.py --port 9000
 4. 页面依次展示：
    - **联网嗅探到的资源**：magnet / .torrent / eD2k，可一键复制或打开
    - **网页搜索结果**：来自各引擎的网页链接（带引擎标记与摘要）
-   - **本地索引结果**：之前用「嗅探」页抓取入库的内容（空格分词、类型筛选、排序、分页）
+   - **本地索引结果**：之前用「嗅探」页抓取入库的内容（**模糊搜索**：拼写容错 / 缩写 / 分隔符归一化，默认按相关度排序；支持类型筛选、排序、分页）
+
+> 搜索 / 抓取进行中，页面顶部会显示 Material 风格的线性加载进度条（indeterminate）。
 
 ### 嗅探页（手动抓取入库）
 
@@ -58,7 +60,7 @@ python crawler/crawler.py --selftest    # 离线自测，不访问网络
 |---|---|---|
 | GET | `/api/websearch?q=&engines=&limit=&sniff=` | 联网搜索：调用搜索引擎 + 嗅探结果页（`engines` 可选 `bing,baidu,so360`；`sniff` 为嗅探页数，默认 6）|
 | GET | `/api/engines` | 列出已接入的搜索引擎 |
-| GET | `/api/search?q=&kind=&sort=&page=&pageSize=` | 搜索本地索引（`sort`：`time` / `size` / `name`）|
+| GET | `/api/search?q=&kind=&sort=&page=&pageSize=` | 模糊搜索本地索引（`sort`：`relevance` 默认 / `time` / `size` / `name`）|
 | GET | `/api/stats` | 本地索引概况（总条数、类型分布、来源数、更新时间）|
 | POST | `/api/crawl` | 触发嗅探入库，body：`{"urls": ["https://..."], "limit": 100, "delay": 0.5}` |
 

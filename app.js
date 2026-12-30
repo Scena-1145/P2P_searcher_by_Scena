@@ -11,7 +11,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   q: "",
   kind: "all",
-  sort: "time",
+  sort: "relevance",
   page: 1,
   pageSize: 20,
   total: 0,
@@ -19,6 +19,19 @@ const state = {
 };
 
 const KIND_LABEL = { magnet: "磁力", torrent: "种子", ed2k: "eD2k" };
+
+// ===== Material 线性进度条（indeterminate）=====
+let progressCount = 0;
+
+function showProgress() {
+  progressCount++;
+  $("linear-progress").hidden = false;
+}
+
+function hideProgress() {
+  progressCount = Math.max(0, progressCount - 1);
+  if (progressCount === 0) $("linear-progress").hidden = true;
+}
 
 // ===== 工具函数 =====
 function formatSize(bytes) {
@@ -204,6 +217,7 @@ async function doWebSearch(q, seq) {
   $("web-pages").innerHTML = "";
   $("web-res-title").hidden = true;
   $("web-pages-title").hidden = true;
+  showProgress();
 
   try {
     const res = await fetch(`/api/websearch?q=${encodeURIComponent(q)}`);
@@ -230,6 +244,8 @@ async function doWebSearch(q, seq) {
   } catch (err) {
     if (seq !== state.seq) return;
     $("web-status").innerHTML = `<span class="err">联网搜索失败：${escapeHtml(err.message)}</span>`;
+  } finally {
+    hideProgress();
   }
 }
 
@@ -286,6 +302,7 @@ async function doSearch(page = 1, skipWeb = false) {
   });
 
   try {
+    showProgress();
     const res = await fetch(`/api/search?${params}`);
     const data = await res.json();
     if (seq !== state.seq) return;
@@ -296,6 +313,8 @@ async function doSearch(page = 1, skipWeb = false) {
   } catch (err) {
     if (seq !== state.seq) return;
     $("result-info").textContent = "本地索引搜索失败：" + err.message;
+  } finally {
+    hideProgress();
   }
 }
 
@@ -356,6 +375,7 @@ async function doCrawl() {
   $("crawl-status").textContent = `正在嗅探 ${urls.length} 个页面…`;
 
   try {
+    showProgress();
     const res = await fetch("/api/crawl", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -377,6 +397,7 @@ async function doCrawl() {
     $("crawl-status").textContent = "抓取失败：" + err.message;
   } finally {
     btn.disabled = false;
+    hideProgress();
   }
 }
 
