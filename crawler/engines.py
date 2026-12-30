@@ -5,8 +5,8 @@
     [{"engine": "bing", "title": "...", "url": "...", "snippet": "..."}]
 
 search_engines() 并发调用多个引擎；
-web_search() 在搜索结果基础上，对前几个结果页做资源嗅探
-（magnet / .torrent / ed2k），复用 crawler.extract_items；
+web_search() 在搜索结果基础上，对前几个结果页做资源嗅探（magnet / .torrent /
+ed2k + 普通文件链接 / 图片），复用 crawler.extract_items；
 multi_web_search() 支持多关键字：每个关键字单独查一次，最后合并去重。
 
 仅依赖 Python 标准库。
@@ -15,13 +15,14 @@ multi_web_search() 支持多关键字：每个关键字单独查一次，最后�
 from __future__ import annotations
 
 import html as html_lib
+import json
 import re
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable
 
-from . import crawler
+from . import crawler, filetypes
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -32,13 +33,14 @@ SNIFF_TIMEOUT = 8
 
 
 # ===== 基础工具 =====
-def _fetch(url: str, timeout: float = TIMEOUT) -> str:
+def _fetch(url: str, timeout: float = TIMEOUT, headers: dict | None = None) -> str:
     req = urllib.request.Request(
         url,
         headers={
             "User-Agent": USER_AGENT,
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            **(headers or {}),
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -215,15 +217,140 @@ def search_engines(
     }
 
 
+# ===== 图片搜索（像搜索引擎的图片结果一样，一次给一大堆）=====
+def _image_item(link: str, name: str, page: str) -> dict | None:
+    """图片结果 → 资源条目（kind=image，前端用「图片」彽标展示）。"""
+    link = (link or "").strip()
+    if not link.startswith(("http://", "https://")):
+        return None
+    fname = urllib.parse.unquote(urllib.parse.urlparse(link).path.rsplit("/", 1)[-1])
+    ext = filetypes.extension_of(fname) or "jpg"
+    return {
+        "kind": "image",
+        "name": (name or fname or "图片").strip()[:200],
+        "size": 0,
+        "hash": "",
+        "link": link,
+        "source": page or link,
+        "ext": ext,
+        "category": "image",
+    }
+
+
+_BING_IMAGES_URL = "https://cn.bing.com/images/async"
+
+
+def _bing_images_page(query: str, first: int, count: int = 35) -> list[dict]:
+    """拉一页 Bing 图片 async 结果（结果页里每个结果的 m 属性是一坨 JSON：murl/purl/t）。"""
+    url = _BING_IMAGES_URL + "?" + urllib.parse.urlencode(
+        {"q": query, "first": str(first), "count": str(count), "mmasync": "1"}
+    )
+    page = _fetch(url)
+    items: list[dict] = []
+    for match in re.finditer(r'\bm="(\{&quot;.*?&quot;\})"', page):
+        try:
+            meta = json.loads(html_lib.unescape(match.group(1)))
+        except ValueError:
+            continue
+        item = _image_item(meta.get("murl", ""), meta.get("t", ""), meta.get("purl", ""))
+        if item:
+            items.append(item)
+    return items
+
+
+def search_images_bing(query: str, limit: int = 60) -> list[dict]:
+    """Bing 图片：async 接口分页（每页 ~30 张），并发拉几页凑够 limit。"""
+    pages = max(1, min(4, (limit + 29) // 30))
+    per_page: list[list[dict]] = []
+    with ThreadPoolExecutor(max_workers=pages) as pool:
+        futures = [pool.submit(_bing_images_page, query, 1 + i * 35) for i in range(pages)]
+        for future in futures:
+            try:
+                per_page.append(future.result() or [])
+            except Exception:  # noqa: BLE001 —— 某一页失败不影响其它页
+                per_page.append([])
+
+    merged: list[dict] = []
+    seen: set[str] = set()
+    for lst in per_page:
+        for item in lst:
+            link = item.get("link") or ""
+            if not link or link in seen:
+                continue
+            seen.add(link)
+            merged.append(item)
+            if len(merged) >= limit:
+                return merged
+    return merged
+
+
+def search_images_baidu(query: str, limit: int = 60) -> list[dict]:
+    """百度图片：acjson 接口直接返回 JSON（thumbURL/middleURL/fromPageTitleEnc）。"""
+    url = "https://image.baidu.com/search/acjson?" + urllib.parse.urlencode(
+        {
+            "tn": "resultjson_com",
+            "ipn": "rj",
+            "word": query,
+            "pn": "0",
+            "rn": str(min(60, max(limit, 30))),
+        }
+    )
+    data = json.loads(_fetch(url, headers={"Referer": "https://image.baidu.com/"}))
+    items: list[dict] = []
+    for row in data.get("data") or []:
+        if not isinstance(row, dict):
+            continue
+        link = row.get("middleURL") or row.get("hoverURL") or row.get("thumbURL") or ""
+        name = row.get("fromPageTitleEnc") or row.get("fromPageTitle") or ""
+        item = _image_item(link, _strip_tags(name), row.get("fromURLHost") or "https://image.baidu.com/")
+        if item:
+            items.append(item)
+        if len(items) >= limit:
+            break
+    return items
+
+
+def search_images(query: str, limit: int = 60) -> list[dict]:
+    """Bing 图片 + 百度图片 并发，取回后交替合并去重。"""
+    per_bucket: list[list[dict]] = []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(search_images_bing, query, limit),
+            pool.submit(search_images_baidu, query, limit),
+        ]
+        for future in futures:
+            try:
+                per_bucket.append(future.result() or [])
+            except Exception:  # noqa: BLE001 —— 单个图片源失败不影响另一个
+                per_bucket.append([])
+
+    merged: list[dict] = []
+    seen: set[str] = set()
+    max_len = max((len(lst) for lst in per_bucket), default=0)
+    for i in range(max_len):
+        for lst in per_bucket:
+            if i >= len(lst):
+                continue
+            link = lst[i].get("link") or ""
+            if link and link in seen:
+                continue
+            if link:
+                seen.add(link)
+            merged.append(lst[i])
+            if len(merged) >= limit:
+                return merged
+    return merged
+
+
 # ===== 结果页资源嗅探 =====
 def sniff_result_pages(
     urls: list[str],
     timeout: float = SNIFF_TIMEOUT,
-    on_page: Callable[[int, str, int, str], None] | None = None,
+    on_page: Callable[[int, str, list[dict], str], None] | None = None,
 ) -> list[dict]:
-    """并发抓取一批页面并嗅探资源链接（magnet / .torrent / ed2k）。
+    """并发抓取一批页面并嗅探资源链接（magnet / .torrent / ed2k / 普通文件 / 图片）。
 
-    on_page(index, url, found, error) 在每个页面抓完后回调（用于实时进度）。
+    on_page(index, url, items, error) 在每个页面抓完后回调（用于实时进度与流式渲染）。
     """
     found_by_index: dict[int, list[dict]] = {}
     errors_by_index: dict[int, str] = {}
@@ -244,7 +371,7 @@ def sniff_result_pages(
                 found_by_index[index] = found
                 errors_by_index[index] = str(exc)
             if on_page:
-                on_page(index + 1, url, len(found), errors_by_index.get(index, ""))
+                on_page(index + 1, url, found, errors_by_index.get(index, ""))
 
     items: list[dict] = []
     seen: set[str] = set()
@@ -261,7 +388,7 @@ def web_search(
     query: str,
     engine_ids: list[str] | None = None,
     per_engine: int = 10,
-    sniff_limit: int = 6,
+    sniff_limit: int = 15,
     expand: bool = True,
     on_event: Callable[[dict], None] | None = None,
 ) -> dict:
@@ -271,9 +398,11 @@ def web_search(
     更容易命中带资源链接的页面（经典资源嗅探器的做法）。
 
     on_event 回调用于实时进度推送，事件类型：
+      results     {engine, name, items}      每个（引擎×查询变体）回来就推一批，供前端边搜边显示
       engine_done {engine, name, ok, count, error}
+      images      {count, items}             图片搜索结果（Bing 图片 + 百度图片）
       sniff_start {total}
-      sniff_page  {index, total, url, found, error}
+      sniff_page  {index, total, url, found, items, error}
       sniff_done  {total}
     """
 
@@ -304,11 +433,17 @@ def web_search(
         for eid in selected:
             for vi in range(len(variants)):
                 futures[pool.submit(run_task, eid, variants[vi])] = (eid, vi)
+        # 图片搜索同时并发（图片像搜索引擎一样多），结果作为资源流式推给前端
+        image_future = pool.submit(search_images, query)
         for future in as_completed(futures):
             eid, vi = futures[future]
             try:
-                collected[(eid, vi)] = future.result()
+                items = future.result()
+                collected[(eid, vi)] = items
                 ok_engines.add(eid)
+                # 一边搜一边显示：这个任务的结果立刻推给前端（前端按 URL 去重）
+                if items:
+                    emit({"type": "results", "engine": eid, "name": ENGINES[eid]["name"], "items": items})
             except Exception as exc:  # noqa: BLE001 —— 单个任务失败不影响其它
                 collected[(eid, vi)] = []
                 errors[eid] = str(exc)
@@ -332,6 +467,15 @@ def web_search(
                         "error": "" if ok else errors.get(eid, ""),
                     }
                 )
+
+    # 图片结果（失败/超时就当没有，不影响文字搜索）
+    images: list[dict] = []
+    try:
+        images = image_future.result() or []
+    except Exception:  # noqa: BLE001
+        images = []
+    if images:
+        emit({"type": "images", "count": len(images), "items": images})
 
     # 每个引擎内部去重（变体之间的重复 URL）
     per_engine_lists: dict[str, list[dict]] = {}
@@ -393,7 +537,7 @@ def web_search(
             break
 
     emit({"type": "sniff_start", "total": len(sniff_urls)})
-    resources = sniff_result_pages(
+    sniffed = sniff_result_pages(
         sniff_urls,
         on_page=lambda index, url, found, error: emit(
             {
@@ -401,11 +545,23 @@ def web_search(
                 "index": index,
                 "total": len(sniff_urls),
                 "url": url,
-                "found": found,
+                "found": len(found),
+                "items": found,
                 "error": error,
             }
         ),
     )
+
+    # 图片 + 结果页嗅探到的资源合并去重（图片在前）
+    resources: list[dict] = []
+    seen_res: set[str] = set()
+    for item in [*images, *sniffed]:
+        key = crawler.item_key(item) or item.get("link") or ""
+        if key and key in seen_res:
+            continue
+        if key:
+            seen_res.add(key)
+        resources.append(item)
     emit({"type": "sniff_done", "total": len(resources)})
 
     return {
@@ -446,7 +602,7 @@ def multi_web_search(
     queries: list[str],
     engine_ids: list[str] | None = None,
     per_engine: int = 10,
-    sniff_limit: int = 6,
+    sniff_limit: int = 15,
     expand: bool = True,
     on_event: Callable[[dict], None] | None = None,
 ) -> dict:

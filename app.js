@@ -21,6 +21,29 @@ const state = {
 };
 
 const KIND_LABEL = { magnet: "磁力", torrent: "种子", ed2k: "eD2k" };
+// 普通文件链接（没拿到 /api/filetypes 时的兼容文案）
+const CATEGORY_LABEL_FALLBACK = {
+  video: "视频",
+  audio: "音频",
+  image: "图片",
+  doc: "文档",
+  archive: "压缩包",
+  iso: "镜像",
+  app: "软件",
+  code: "代码",
+};
+
+function categoryLabel(id) {
+  const hit = (FILE_TYPES || []).find((c) => c.id === id);
+  return (hit && hit.name) || CATEGORY_LABEL_FALLBACK[id] || "文件";
+}
+
+/** 卡片彽标：P2P 链接用类型名（磁力/种子/eD2k），普通文件用文件类型名（图片/视频/…） */
+function badgeOf(item) {
+  if (KIND_LABEL[item.kind]) return { kind: item.kind, text: KIND_LABEL[item.kind] };
+  const cat = item.category && item.category !== "other" ? item.category : "file";
+  return { kind: cat, text: categoryLabel(item.category) };
+}
 
 // ===== Material 线性进度条（indeterminate）=====
 let progressCount = 0;
@@ -88,8 +111,9 @@ function buildItemCard(item, query) {
   const main = document.createElement("div");
   main.className = "item-main";
   const badge = document.createElement("span");
-  badge.className = `badge badge-${item.kind}`;
-  badge.textContent = KIND_LABEL[item.kind] || item.kind;
+  const badgeInfo = badgeOf(item);
+  badge.className = `badge badge-${badgeInfo.kind}`;
+  badge.textContent = badgeInfo.text;
   const title = document.createElement("span");
   title.className = "title";
   title.innerHTML = highlight(item.name || "(未命名)", query);
@@ -134,20 +158,6 @@ function buildItemCard(item, query) {
   return row;
 }
 
-function renderResourceList(container, items, query, emptyText) {
-  container.innerHTML = "";
-  if (!items || items.length === 0) {
-    if (emptyText) {
-      const div = document.createElement("div");
-      div.className = "empty";
-      div.textContent = emptyText;
-      container.appendChild(div);
-    }
-    return;
-  }
-  for (const item of items) container.appendChild(buildItemCard(item, query));
-}
-
 // ===== 联网搜索 =====
 function renderWebStatus(data) {
   const parts = (data.engines || []).map((e) =>
@@ -164,40 +174,180 @@ function renderWebStatus(data) {
   $("web-status").innerHTML = `联网搜索「${escapeHtml(data.query)}」${kwNote}：${parts.join(" · ")}`;
 }
 
-function renderWebPages(pages, query) {
-  const box = $("web-pages");
-  box.innerHTML = "";
-  for (const p of pages) {
-    const row = document.createElement("div");
-    row.className = "web-page";
+function buildWebPageRow(p) {
+  const row = document.createElement("div");
+  row.className = "web-page";
 
-    const link = document.createElement("a");
-    link.className = "wp-title";
-    link.href = p.url;
-    link.target = "_blank";
-    link.rel = "noreferrer noopener";
-    link.innerHTML = highlight(p.title || "(无标题)", query);
-    link.title = p.title || "";
+  const link = document.createElement("a");
+  link.className = "wp-title";
+  link.href = p.url;
+  link.target = "_blank";
+  link.rel = "noreferrer noopener";
+  link.innerHTML = highlight(p.title || "(无标题)", state.q);
+  link.title = p.title || "";
 
-    const meta = document.createElement("div");
-    meta.className = "wp-meta";
-    const tag = document.createElement("span");
-    tag.className = "engine-tag";
-    tag.textContent = p.engine || "";
-    const url = document.createElement("span");
-    url.className = "wp-url";
-    url.textContent = p.url;
-    meta.append(tag, url);
+  const meta = document.createElement("div");
+  meta.className = "wp-meta";
+  const tag = document.createElement("span");
+  tag.className = "engine-tag";
+  tag.textContent = p.engine || "";
+  const url = document.createElement("span");
+  url.className = "wp-url";
+  url.textContent = p.url;
+  meta.append(tag, url);
 
-    row.append(link, meta);
-    if (p.snippet) {
-      const sn = document.createElement("div");
-      sn.className = "wp-snippet";
-      sn.textContent = p.snippet;
-      row.appendChild(sn);
-    }
-    box.appendChild(row);
+  row.append(link, meta);
+  if (p.snippet) {
+    const sn = document.createElement("div");
+    sn.className = "wp-snippet";
+    sn.textContent = p.snippet;
+    row.appendChild(sn);
   }
+  return row;
+}
+
+// 两组可折叠 / 可分页的列表：嗅探到的资源、网页搜索结果
+const WEB_STEP = 50; // 首次显示多少条；每点一次「显示更多」再多给 50 条
+
+const WEB_LISTS = {
+  resources: {
+    head: "web-res-head",
+    title: "web-res-title",
+    fold: "web-res-fold",
+    box: "web-resources",
+    more: "web-res-more",
+    label: "联网嗅探到的资源",
+    emptyText:
+      "这次搜索结果页里没嗅探到资源（磁力 / 种子 / eD2k / 图片 / 压缩包 …），换个关键字试试",
+    build: (item) => buildItemCard(item, state.q),
+    key: (item) => (item.hash || "").toLowerCase() || item.link || "",
+  },
+  pages: {
+    head: "web-pages-head",
+    title: "web-pages-title",
+    fold: "web-pages-fold",
+    box: "web-pages",
+    more: "web-pages-more",
+    label: "网页搜索结果",
+    emptyText: "这次搜索没有网页结果",
+    build: (item) => buildWebPageRow(item),
+    key: (item) => item.url || "",
+  },
+};
+
+const web = {
+  streaming: false, // 流还未结束（「更多」按钮会显示“正在搜索更多…”）
+  lists: {
+    resources: { items: [], keys: new Set(), shown: WEB_STEP, rendered: 0, collapsed: false },
+    pages: { items: [], keys: new Set(), shown: WEB_STEP, rendered: 0, collapsed: false },
+  },
+};
+
+function webResetList(name) {
+  const cfg = WEB_LISTS[name];
+  const st = web.lists[name];
+  st.items = [];
+  st.keys = new Set();
+  st.shown = WEB_STEP;
+  st.rendered = 0;
+  st.collapsed = false;
+  const box = $(cfg.box);
+  box.innerHTML = "";
+  box.hidden = false;
+  $(cfg.head).hidden = true;
+  $(cfg.more).hidden = true;
+}
+
+function webReset() {
+  webResetList("resources");
+  webResetList("pages");
+}
+
+/** 流式添条目（按 key 查重），只把新增部分渲染出来 */
+function webAdd(name, incoming) {
+  const cfg = WEB_LISTS[name];
+  const st = web.lists[name];
+  let added = 0;
+  for (const item of incoming || []) {
+    if (!item) continue;
+    const key = cfg.key(item);
+    if (key && st.keys.has(key)) continue;
+    if (key) st.keys.add(key);
+    st.items.push(item);
+    added++;
+  }
+  if (added) webSync(name);
+  return added;
+}
+
+/** 同步一组列表的 DOM：只追加 [rendered, min(总数, 已显示上限)) 这一段 */
+function webSync(name) {
+  const cfg = WEB_LISTS[name];
+  const st = web.lists[name];
+  const box = $(cfg.box);
+  const head = $(cfg.head);
+  const more = $(cfg.more);
+  const fold = $(cfg.fold);
+  const total = st.items.length;
+
+  if (total === 0) {
+    head.hidden = true;
+    more.hidden = true;
+    box.hidden = false;
+    box.innerHTML = web.streaming ? "" : `<div class="empty">${escapeHtml(cfg.emptyText)}</div>`;
+    st.rendered = 0;
+    return;
+  }
+
+  head.hidden = false;
+  const target = Math.min(total, st.shown);
+  if (st.rendered > target) {
+    box.innerHTML = "";
+    st.rendered = 0;
+  }
+  if (target > st.rendered) {
+    const frag = document.createDocumentFragment();
+    for (let i = st.rendered; i < target; i++) frag.appendChild(cfg.build(st.items[i]));
+    box.appendChild(frag);
+    st.rendered = target;
+  }
+
+  $(cfg.title).innerHTML = `${cfg.label} <span class="count">（共 ${total} 条）</span>`;
+
+  box.hidden = st.collapsed;
+  fold.hidden = false;
+  fold.textContent = st.collapsed ? `展开 ${total} 条` : "收起";
+  fold.setAttribute("aria-expanded", String(!st.collapsed));
+
+  if (st.collapsed) {
+    more.hidden = true;
+    return;
+  }
+  const remain = total - target;
+  if (remain > 0) {
+    more.hidden = false;
+    more.disabled = false;
+    more.textContent = `显示更多（还有 ${remain} 条）`;
+  } else if (web.streaming) {
+    more.hidden = false;
+    more.disabled = true;
+    more.textContent = "正在搜索更多…";
+  } else {
+    more.hidden = true;
+  }
+}
+
+// 折叠 / 显示更多
+for (const name of ["resources", "pages"]) {
+  const cfg = WEB_LISTS[name];
+  $(cfg.fold).addEventListener("click", () => {
+    web.lists[name].collapsed = !web.lists[name].collapsed;
+    webSync(name);
+  });
+  $(cfg.more).addEventListener("click", () => {
+    web.lists[name].shown += WEB_STEP;
+    webSync(name);
+  });
 }
 
 async function doWebSearch(q, seq) {
@@ -211,10 +361,8 @@ async function doWebSearch(q, seq) {
     $("web-status").textContent = lines.join("\n");
   };
 
-  $("web-resources").innerHTML = "";
-  $("web-pages").innerHTML = "";
-  $("web-res-title").hidden = true;
-  $("web-pages-title").hidden = true;
+  webReset();
+  web.streaming = true;
 
   lines.push(`联网搜索「${q}」：并发查询 Bing / 百度 / 360 …`);
   renderLines();
@@ -259,8 +407,15 @@ async function doWebSearch(q, seq) {
             : `✗ ${evt.name}：请求失败（${evt.error || "未知错误"}）`,
         );
         renderLines();
+      } else if (evt.type === "results") {
+        // 一边搜一边显示：某个引擎（或它的变体查询）回来就先渲染
+        webAdd("pages", evt.items);
+      } else if (evt.type === "images") {
+        lines.push(`✓ 图片搜索：${evt.count} 张`);
+        renderLines();
+        webAdd("resources", evt.items);
       } else if (evt.type === "sniff_start") {
-        lines.push(`嗅探 ${evt.total} 个结果页（查找 magnet / .torrent / ed2k）…`);
+        lines.push(`嗅探 ${evt.total} 个结果页（查找 magnet / .torrent / ed2k / 图片 / 压缩包 …）…`);
         renderLines();
       } else if (evt.type === "sniff_page") {
         lines.push(
@@ -269,6 +424,7 @@ async function doWebSearch(q, seq) {
             : `  · [${evt.index}/${evt.total}] ${sourceHost(evt.url)} → 嗅探到 ${evt.found} 条`,
         );
         renderLines();
+        webAdd("resources", evt.items);
       } else if (evt.type === "sniff_done") {
         lines.push(`✓ 嗅探完成，共发现 ${evt.total} 个资源链接`);
         renderLines();
@@ -301,34 +457,30 @@ async function doWebSearch(q, seq) {
 
     renderWebStatus(finalData);
 
-    const resources = finalData.resources || [];
-    $("web-res-title").hidden = false;
-    $("web-res-title").innerHTML = `联网嗅探到的资源 <span class="count">(${resources.length})</span>`;
-    renderResourceList(
-      $("web-resources"),
-      resources,
-      q,
-      "本次搜索结果页里没有嗅探到资源链接（magnet / .torrent / eD2k）",
-    );
-
-    const pages = finalData.results || [];
-    $("web-pages-title").hidden = false;
-    $("web-pages-title").innerHTML = `网页搜索结果 <span class="count">(${pages.length})</span>`;
-    renderWebPages(pages, q);
+    // 收尾：把 done 里的全量列表也并进来（多关键字 / 去重兼容），并刷新两个列表的按钮状态
+    web.streaming = false;
+    webAdd("pages", finalData.results || []);
+    webAdd("resources", finalData.resources || []);
+    webSync("pages");
+    webSync("resources");
   } catch (err) {
     if (seq !== state.seq || err.name === "AbortError") return;
     $("web-status").innerHTML = `<span class="err">联网搜索失败：${escapeHtml(err.message)}</span>`;
   } finally {
+    // 只有当前流才收尾（新搜索已接管 state.webAbort）
+    if (state.webAbort === controller) {
+      web.streaming = false;
+      webSync("pages");
+      webSync("resources");
+    }
     hideProgress();
   }
 }
 
 function clearWebSection() {
   $("web-status").textContent = "";
-  $("web-res-title").hidden = true;
-  $("web-pages-title").hidden = true;
-  $("web-resources").innerHTML = "";
-  $("web-pages").innerHTML = "";
+  web.streaming = false;
+  webReset();
 }
 
 // ===== 本地索引搜索 =====

@@ -238,16 +238,16 @@ class Handler(SimpleHTTPRequestHandler):
             raw_engines = (qs.get("engines") or [""])[0].strip()
             engine_ids = [e.strip() for e in raw_engines.split(",") if e.strip()] or None
             try:
-                per_engine = int((qs.get("limit") or ["10"])[0])
-                sniff_limit = int((qs.get("sniff") or ["6"])[0])
+                per_engine = int((qs.get("limit") or ["20"])[0])
+                sniff_limit = int((qs.get("sniff") or ["15"])[0])
             except ValueError:
-                per_engine, sniff_limit = 10, 6
+                per_engine, sniff_limit = 20, 15
 
             result = engines.multi_web_search(
                 engines.split_keywords(q),
                 engine_ids=engine_ids,
                 per_engine=max(1, min(per_engine, 20)),
-                sniff_limit=max(0, min(sniff_limit, 10)),
+                sniff_limit=max(0, min(sniff_limit, 30)),
             )
             result["query"] = q
             return self._json(result)
@@ -267,10 +267,10 @@ class Handler(SimpleHTTPRequestHandler):
         raw_engines = (qs.get("engines") or [""])[0].strip()
         engine_ids = [e.strip() for e in raw_engines.split(",") if e.strip()] or None
         try:
-            per_engine = int((qs.get("limit") or ["10"])[0])
-            sniff_limit = int((qs.get("sniff") or ["6"])[0])
+            per_engine = int((qs.get("limit") or ["20"])[0])
+            sniff_limit = int((qs.get("sniff") or ["15"])[0])
         except ValueError:
-            per_engine, sniff_limit = 10, 6
+            per_engine, sniff_limit = 20, 15
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -293,7 +293,7 @@ class Handler(SimpleHTTPRequestHandler):
                 keywords,
                 engine_ids=engine_ids,
                 per_engine=max(1, min(per_engine, 20)),
-                sniff_limit=max(0, min(sniff_limit, 10)),
+                sniff_limit=max(0, min(sniff_limit, 30)),
                 on_event=emit,
             )
             result["query"] = q

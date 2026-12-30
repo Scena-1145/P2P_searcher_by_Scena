@@ -24,6 +24,11 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 from urllib.request import Request, urlopen
 
+try:  # 作为包导入（server.py / tests）
+    from . import filetypes
+except ImportError:  # 直接 python crawler/crawler.py 运行
+    import filetypes  # type: ignore[no-redef]
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUT = ROOT / "data" / "index.json"
 
@@ -34,6 +39,16 @@ TIMEOUT = 15
 _SIZE_TEXT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([KMGT]?)i?B", re.IGNORECASE)
 # ed2k://|file|name|size|hash|/
 _ED2K_RE = re.compile(r"ed2k://\|file\|([^|]+)\|(\d+)\|([0-9a-fA-F]{32})\|/?", re.IGNORECASE)
+# <img> 的图片地址（懒加载属性优先于 src）
+_IMG_SRC_RE = re.compile(r'<img\b[^>]*?\b(?:data-src|data-original|src)\s*=\s*"([^"]+)"', re.IGNORECASE)
+
+# 单页最多嗅探多少条（防止一个图墙页面把内存吃光）
+MAX_ITEMS_PER_PAGE = 300
+# 纯站点资源（图标 / 字体 / 脚本样式 / 网页链接），不是用户想下载的「文件」
+_SKIP_EXTS = {
+    "ico", "svg", "js", "css", "map", "woff", "woff2", "ttf", "eot", "otf",
+    "html", "htm", "php", "asp", "aspx", "jsp", "shtml", "cfm",
+}
 
 _UNIT_BYTES = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
 
@@ -108,15 +123,49 @@ def item_key(item: dict) -> str:
     return (item.get("hash") or "").lower() or (item.get("link") or "")
 
 
-def extract_items(html: str, page_url: str) -> list[dict]:
-    """从页面 HTML 中嗅探 magnet / .torrent / ed2k 条目。"""
+def _file_item(url: str, text: str, page_url: str) -> dict | None:
+    """普通文件链接（图片 / 压缩包 / 视频 / 文档…）→ 条目；不是已知类型返回 None。"""
+    if not url.startswith(("http://", "https://")):
+        return None
+    fname = unquote(Path(urlparse(url).path).name)
+    ext = filetypes.extension_of(fname)
+    if not ext or ext in _SKIP_EXTS:
+        return None
+    category = filetypes.category_of(fname)
+    if category == filetypes.OTHER["id"]:
+        return None
+    return {
+        "kind": "file",
+        "name": " ".join((text or "").split()) or fname,
+        "size": parse_size_bytes(text),
+        "hash": "",
+        "link": url,
+        "source": page_url,
+        "ext": ext,
+        "category": category,
+    }
+
+
+def extract_items(html: str, page_url: str, max_items: int = MAX_ITEMS_PER_PAGE) -> list[dict]:
+    """从页面 HTML 中嗅探资源条目：magnet / .torrent / eD2k + 普通文件链接 + 图片。
+
+    目标是「尽可能多」：除了 P2P 链接，也把页面里能下载的文件（图片 / 压缩包 /
+    视频 / 文档 / 镜像 / 软件…）全部列出来（按 filetypes 分类表识别后缀）。
+    优先顺序：magnet → torrent → ed2k → 普通文件 → 图片，超过 max_items 就停。
+    """
     items: list[dict] = []
     seen: set[str] = set()
 
     def add(item: dict) -> None:
+        if len(items) >= max_items:
+            return
         key = item_key(item)
         if not key or key in seen:
             return
+        if not item.get("ext"):
+            name = item.get("name") or ""
+            item["ext"] = filetypes.extension_of(name)
+            item["category"] = filetypes.category_of(name)
         seen.add(key)
         items.append(item)
 
@@ -153,6 +202,12 @@ def extract_items(html: str, page_url: str) -> list[dict]:
                     "source": page_url,
                 }
             )
+            continue
+
+        # 普通文件链接（图片 / 压缩包 / 视频 / 文档…）
+        file_item = _file_item(resolved, text, page_url)
+        if file_item:
+            add(file_item)
 
     # 2) ed2k 可能出现在 onclick / 纯文本里，直接在源码里匹配
     for match in _ED2K_RE.finditer(html):
@@ -187,6 +242,15 @@ def extract_items(html: str, page_url: str) -> list[dict]:
                 "source": page_url,
             }
         )
+
+    # 4) <img> 图片（图墙 / 相册页想「像搜索引擎一样」全列出来）
+    for match in _IMG_SRC_RE.finditer(html):
+        src = html_lib.unescape(match.group(1)).strip()
+        if not src or src.startswith("data:"):
+            continue
+        file_item = _file_item(urljoin(page_url, src), "", page_url)
+        if file_item:
+            add(file_item)
 
     return items
 

@@ -688,6 +688,57 @@ select:hover {
   font-weight: 400;
 }
 
+/* 分组标题行：标题 + 折叠 / 展开按钮 */
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.section-head .section-title {
+  min-width: 0;
+}
+
+/* 折叠按钮 / 底部「显示更多」：都是描边胶囊（hover 用下一层底色扫入）*/
+.fold-btn,
+.load-more {
+  background: transparent;
+  color: var(--md-primary);
+  border: 1px solid var(--md-outline-variant);
+  --sweep-cover: var(--md-secondary-container);
+}
+
+.fold-btn {
+  flex: none;
+  height: 2rem;
+  padding: 0 0.875rem;
+  font-size: 0.75rem;
+}
+
+.load-more {
+  align-self: center;
+  height: 2.5rem;
+  padding: 0 1.5rem;
+  font-size: 0.8125rem;
+}
+
+.load-more:disabled {
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  border-color: var(--md-outline-variant);
+  opacity: 0.75;
+}
+
+/* display:flex 的容器靠 [hidden] 隐藏时需要显式压住 */
+.section-head[hidden],
+.fold-btn[hidden],
+.load-more[hidden],
+.results[hidden],
+.web-pages[hidden] {
+  display: none;
+}
+
 .results {
   display: flex;
   flex-direction: column;
@@ -746,6 +797,28 @@ select:hover {
 .badge-ed2k {
   background: var(--md-tone-purple-container);
   color: var(--md-tone-purple-on);
+}
+
+/* 普通文件链接按文件类型上色（图片/视频/音频一组、压缩包/镜像/软件一组、文档/代码/其他中性）*/
+.badge-image,
+.badge-video,
+.badge-audio {
+  background: var(--md-tone-green-container);
+  color: var(--md-tone-green-on);
+}
+
+.badge-archive,
+.badge-iso,
+.badge-app {
+  background: var(--md-tone-purple-container);
+  color: var(--md-tone-purple-on);
+}
+
+.badge-file,
+.badge-doc,
+.badge-code {
+  background: var(--md-surface-container-highest);
+  color: var(--md-on-surface-variant);
 }
 
 .item-meta {

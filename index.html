@@ -87,15 +87,23 @@
         <button id="btn-search" class="sweep-btn" type="button"><span>搜索</span></button>
       </section>
 
-      <!-- 联网搜索：直接调用搜索引擎 + 嗅探结果页 -->
+      <!-- 联网搜索：一边搜一边显示（两组列表都能折叠，底部「显示更多」每次多给 50 条）-->
       <section id="web-section">
         <div id="web-status" class="web-status"></div>
 
-        <h2 class="section-title" id="web-res-title" hidden></h2>
+        <div class="section-head" id="web-res-head" hidden>
+          <h2 class="section-title" id="web-res-title">联网嗅探到的资源</h2>
+          <button class="fold-btn" id="web-res-fold" type="button" aria-expanded="true" aria-controls="web-resources">收起</button>
+        </div>
         <section id="web-resources" class="results"></section>
+        <button class="load-more" id="web-res-more" type="button" hidden>显示更多</button>
 
-        <h2 class="section-title" id="web-pages-title" hidden></h2>
+        <div class="section-head" id="web-pages-head" hidden>
+          <h2 class="section-title" id="web-pages-title">网页搜索结果</h2>
+          <button class="fold-btn" id="web-pages-fold" type="button" aria-expanded="true" aria-controls="web-pages">收起</button>
+        </div>
         <section id="web-pages" class="web-pages"></section>
+        <button class="load-more" id="web-pages-more" type="button" hidden>显示更多</button>
       </section>
 
       <!-- 本地索引结果 -->
