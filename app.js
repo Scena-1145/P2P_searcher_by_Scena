@@ -173,7 +173,12 @@ function renderWebStatus(data) {
       : `<span class="err">${escapeHtml(e.name)} 失败</span>`,
   );
   parts.push(`嗅探 ${data.sniffedPages} 个结果页`);
-  $("web-status").innerHTML = `联网搜索「${escapeHtml(data.query)}」：${parts.join(" · ")}`;
+  const keywords = data.keywords || [];
+  if (keywords.length > 1) {
+    parts.push(`合并去重后 ${(data.results || []).length} 条网页结果 / ${(data.resources || []).length} 条资源`);
+  }
+  const kwNote = keywords.length > 1 ? `（${keywords.length} 个关键字：${escapeHtml(keywords.join(" / "))}）` : "";
+  $("web-status").innerHTML = `联网搜索「${escapeHtml(data.query)}」${kwNote}：${parts.join(" · ")}`;
 }
 
 function renderWebPages(pages, query) {
@@ -244,7 +249,27 @@ async function doWebSearch(q, seq) {
     let finalData = null;
 
     const handleEvent = (evt) => {
-      if (evt.type === "engine_done") {
+      if (evt.type === "start") {
+        // 多关键字：把首行补上关键字列表
+        if (Array.isArray(evt.keywords) && evt.keywords.length > 1) {
+          lines[0] =
+            `联网搜索「${q}」（${evt.keywords.length} 个关键字：${evt.keywords.join(" / ")}）` +
+            `：逐个关键字查询 Bing / 百度 / 360 …`;
+          renderLines();
+        }
+      } else if (evt.type === "keyword_start") {
+        if (evt.kwTotal > 1) {
+          lines.push(`── 关键字 ${evt.kwIndex}/${evt.kwTotal}：${evt.keyword} ──`);
+          renderLines();
+        }
+      } else if (evt.type === "keyword_done") {
+        if (evt.kwTotal > 1) {
+          lines.push(
+            `✓ 关键字「${evt.keyword}」查完：${evt.pages} 条网页结果 · ${evt.resources} 条资源`,
+          );
+          renderLines();
+        }
+      } else if (evt.type === "engine_done") {
         lines.push(
           evt.ok
             ? `✓ ${evt.name}：${evt.count} 条结果`
@@ -375,7 +400,15 @@ async function doSearch(page = 1, skipWeb = false) {
     state.total = data.total;
     renderLocalResults(data.items);
     renderPager(data.total, data.page, data.pageSize);
-    $("result-info").textContent = data.total > 0 ? `本地索引：找到 ${data.total} 条结果` : "";
+    const kws = data.keywords || [];
+    if (data.total > 0) {
+      $("result-info").textContent = `本地索引：找到 ${data.total} 条结果` +
+        (kws.length > 1 ? `（${kws.length} 个关键字全部命中）` : "");
+    } else if (kws.length > 1) {
+      $("result-info").textContent = `本地索引：没有同时包含全部 ${kws.length} 个关键字的结果（可试试去掉一两个关键字）`;
+    } else {
+      $("result-info").textContent = "";
+    }
   } catch (err) {
     if (seq !== state.seq) return;
     $("result-info").textContent = "本地索引搜索失败：" + err.message;

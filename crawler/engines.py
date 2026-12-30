@@ -6,7 +6,8 @@
 
 search_engines() 并发调用多个引擎；
 web_search() 在搜索结果基础上，对前几个结果页做资源嗅探
-（magnet / .torrent / ed2k），复用 crawler.extract_items。
+（magnet / .torrent / ed2k），复用 crawler.extract_items；
+multi_web_search() 支持多关键字：每个关键字单独查一次，最后合并去重。
 
 仅依赖 Python 标准库。
 """
@@ -413,4 +414,153 @@ def web_search(
         "results": merged,
         "resources": resources,
         "sniffedPages": len(sniff_urls),
+    }
+
+
+# ===== 多关键字搜索 =====
+MAX_KEYWORDS = 5
+# 分隔符：空白 / 逗号 / 顿号 / 分号；顺便把用户习惯写的 " or " 也当分隔符（多关键字是同义词，不是布尔 OR）
+_KEYWORD_SEP_RE = re.compile(r"\s+(?:or|OR)\s+|[\s,，、;；]+")
+
+
+def split_keywords(query: str, limit: int = MAX_KEYWORDS) -> list[str]:
+    """把查询串按空白 / 逗号 / 顿号 / 分号拆成多个关键字（去重、限量）。
+
+    例："ubuntu 24.04, iso" → ["ubuntu", "24.04", "iso"]
+    """
+    seen: set[str] = set()
+    keywords: list[str] = []
+    for part in _KEYWORD_SEP_RE.split(query or ""):
+        part = part.strip()
+        key = part.lower()
+        if not part or key in seen:
+            continue
+        seen.add(key)
+        keywords.append(part)
+        if len(keywords) >= max(1, limit):
+            break
+    return keywords
+
+
+def multi_web_search(
+    queries: list[str],
+    engine_ids: list[str] | None = None,
+    per_engine: int = 10,
+    sniff_limit: int = 6,
+    expand: bool = True,
+    on_event: Callable[[dict], None] | None = None,
+) -> dict:
+    """多关键字联网搜索：逐个关键字单独查询（每个关键字内部仍是 引擎 × 变体 全并发），
+    再把各关键字的网页结果、嗅探到的资源合并去重。
+
+    单关键字时直接走 web_search，行为与返回值完全不变。
+
+    事件（除 web_search 原有事件外）：
+      keyword_start {kwIndex, kwTotal, keyword}
+      keyword_done  {kwIndex, kwTotal, keyword, pages, resources}
+    """
+    keywords = [q for q in queries if q]
+    if not keywords:
+        keywords = [""]
+    if len(keywords) == 1:
+        result = web_search(
+            keywords[0],
+            engine_ids=engine_ids,
+            per_engine=per_engine,
+            sniff_limit=sniff_limit,
+            expand=expand,
+            on_event=on_event,
+        )
+        result["keywords"] = keywords
+        return result
+
+    def emit(event: dict) -> None:
+        if on_event:
+            try:
+                on_event(event)
+            except Exception:  # noqa: BLE001 —— 进度回调出错不影响搜索
+                pass
+
+    merged_results: list[dict] = []
+    seen_urls: set[str] = set()
+    merged_resources: list[dict] = []
+    seen_resource_keys: set[str] = set()
+    sniffed_pages = 0
+
+    engine_urls: dict[str, set[str]] = {}  # 每个引擎命中的唯一 URL（跨关键字累计）
+    engine_order: list[str] = []
+    engine_names: dict[str, str] = {}
+    engine_ok: dict[str, bool] = {}
+    engine_error: dict[str, str] = {}
+
+    for index, keyword in enumerate(keywords, start=1):
+        emit({"type": "keyword_start", "kwIndex": index, "kwTotal": len(keywords), "keyword": keyword})
+        result = web_search(
+            keyword,
+            engine_ids=engine_ids,
+            per_engine=per_engine,
+            sniff_limit=sniff_limit,
+            expand=expand,
+            on_event=on_event,
+        )
+
+        for status in result.get("engines", []):
+            eid = status.get("id") or ""
+            if eid not in engine_names:
+                engine_order.append(eid)
+                engine_names[eid] = status.get("name") or eid
+                engine_ok[eid] = False
+            engine_ok[eid] = engine_ok[eid] or bool(status.get("ok"))
+            if status.get("error"):
+                engine_error[eid] = status["error"]
+
+        for item in result.get("results", []):
+            url = item.get("url") or ""
+            eid = item.get("engine") or ""
+            if eid:
+                engine_urls.setdefault(eid, set()).add(url)
+            if url and url in seen_urls:
+                continue
+            if url:
+                seen_urls.add(url)
+            merged_results.append(item)
+
+        for item in result.get("resources", []):
+            key = crawler.item_key(item) or (item.get("link") or "")
+            if key and key in seen_resource_keys:
+                continue
+            if key:
+                seen_resource_keys.add(key)
+            merged_resources.append(item)
+
+        sniffed_pages += int(result.get("sniffedPages") or 0)
+        emit(
+            {
+                "type": "keyword_done",
+                "kwIndex": index,
+                "kwTotal": len(keywords),
+                "keyword": keyword,
+                "pages": len(result.get("results", [])),
+                "resources": len(result.get("resources", [])),
+            }
+        )
+
+    status = [
+        {
+            "id": eid,
+            "name": engine_names.get(eid, eid),
+            "ok": engine_ok.get(eid, False),
+            "count": len(engine_urls.get(eid, ())),
+            "error": "" if engine_ok.get(eid) else engine_error.get(eid, ""),
+        }
+        for eid in engine_order
+    ]
+
+    return {
+        "query": " ".join(keywords),
+        "keywords": keywords,
+        "engines": status,
+        "results": merged_results,
+        "resources": merged_resources,
+        "sniffedPages": sniffed_pages,
     }

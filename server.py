@@ -6,8 +6,8 @@
 
 提供:
     GET  /               前端搜索页（index.html / style.css / app.js）
-    GET  /api/search     搜索本地索引：?q=&kind=&sort=&page=&pageSize=
-    GET  /api/websearch  联网搜索（直接调用搜索引擎 + 嗅探结果页）：?q=&engines=&limit=&sniff=
+    GET  /api/search     搜索本地索引（多关键字 AND，容错模糊匹配）：?q=&kind=&sort=&page=&pageSize=
+    GET  /api/websearch  联网搜索（直接调用搜索引擎 + 嗅探结果页；多关键字逐个查再合并去重）：?q=&engines=&limit=&sniff=
     GET  /api/websearch/stream  SSE 流式联网搜索（实时推送每个引擎 / 每个嗅探页的进度）
     GET  /api/engines    列出已接入的搜索引擎
     GET  /api/stats      索引概况
@@ -95,21 +95,19 @@ def token_score(token: str, haystack: str, words: list[str]) -> float:
 
 
 def fuzzy_score(tokens: list[str], item: dict) -> float:
-    """整条记录对查询词的得分；0 表示不匹配。"""
+    """整条记录对查询词的得分；0 表示不匹配。
+
+    多关键字 = AND 语义：每个关键字都必须命中（仍允许拼写容错 / 缩写），
+    命中越多、越精确的排越前。
+    """
     haystack = normalize_text(f"{item.get('name', '')} {item.get('link', '')}")
     if not haystack or not tokens:
         return 0.0
     words = haystack.split()
     scores = [token_score(token, haystack, words) for token in tokens]
-    matched = sum(1 for s in scores if s > 0)
-    if matched == 0:
-        return 0.0
-    if matched < len(tokens) and matched / len(tokens) < 0.6:
-        return 0.0  # 多词只中一小半，视为噪声
-    score = sum(scores) / len(tokens)
-    if matched == len(tokens):
-        score += 0.15  # 全部命中的加成
-    return score
+    if any(s <= 0 for s in scores):
+        return 0.0  # 有一个关键字没命中就不算匹配
+    return sum(scores) / len(tokens) + 0.15  # 全部命中的加成
 
 
 def search_items(q: str, kind: str, sort: str, page: int, page_size: int) -> dict:
@@ -150,6 +148,7 @@ def search_items(q: str, kind: str, sort: str, page: int, page_size: int) -> dic
         "total": total,
         "page": page,
         "pageSize": page_size,
+        "keywords": tokens,
         "items": [item for _, item in scored[start : start + page_size]],
     }
 
@@ -225,12 +224,13 @@ class Handler(SimpleHTTPRequestHandler):
             except ValueError:
                 per_engine, sniff_limit = 10, 6
 
-            result = engines.web_search(
-                q,
+            result = engines.multi_web_search(
+                engines.split_keywords(q),
                 engine_ids=engine_ids,
                 per_engine=max(1, min(per_engine, 20)),
                 sniff_limit=max(0, min(sniff_limit, 10)),
             )
+            result["query"] = q
             return self._json(result)
 
         if url.path == "/api/websearch/stream":
@@ -268,14 +268,16 @@ class Handler(SimpleHTTPRequestHandler):
                 pass
 
         try:
-            emit({"type": "start", "query": q})
-            result = engines.web_search(
-                q,
+            keywords = engines.split_keywords(q)
+            emit({"type": "start", "query": q, "keywords": keywords})
+            result = engines.multi_web_search(
+                keywords,
                 engine_ids=engine_ids,
                 per_engine=max(1, min(per_engine, 20)),
                 sniff_limit=max(0, min(sniff_limit, 10)),
                 on_event=emit,
             )
+            result["query"] = q
             emit({"type": "done", **result})
         except Exception as exc:  # noqa: BLE001
             emit({"type": "error", "message": str(exc)})
