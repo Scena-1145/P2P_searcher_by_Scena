@@ -20,7 +20,7 @@ const state = {
   webAbort: null, // 当前联网搜索的 AbortController
 };
 
-const KIND_LABEL = { magnet: "磁力", torrent: "种子", ed2k: "eD2k" };
+const KIND_LABEL = { magnet: "磁力", torrent: "种子", ed2k: "eD2k", pan: "网盘" };
 // 普通文件链接（没拿到 /api/filetypes 时的兼容文案）
 const CATEGORY_LABEL_FALLBACK = {
   video: "视频",
@@ -280,6 +280,32 @@ function webAdd(name, incoming) {
   return added;
 }
 
+/** 按后端给的顺序重排（流式到达的顺序是乱的：图片先到、网盘后到）*/
+function webReorder(name, ordered) {
+  const cfg = WEB_LISTS[name];
+  const st = web.lists[name];
+  if (!Array.isArray(ordered) || ordered.length < 2 || st.items.length < 2) return;
+  const byKey = new Map();
+  for (const item of st.items) byKey.set(cfg.key(item), item);
+  const next = [];
+  const used = new Set();
+  for (const item of ordered) {
+    const key = cfg.key(item);
+    if (!byKey.has(key) || used.has(key)) continue;
+    used.add(key);
+    next.push(byKey.get(key));
+  }
+  for (const item of st.items) {
+    const key = cfg.key(item);
+    if (!used.has(key)) next.push(item);
+  }
+  if (next.every((item, i) => item === st.items[i])) return;
+  st.items = next;
+  st.rendered = 0;
+  $(cfg.box).innerHTML = "";
+  webSync(name);
+}
+
 /** 同步一组列表的 DOM：只追加 [rendered, min(总数, 已显示上限)) 这一段 */
 function webSync(name) {
   const cfg = WEB_LISTS[name];
@@ -414,6 +440,10 @@ async function doWebSearch(q, seq) {
         lines.push(`✓ 图片搜索：${evt.count} 张`);
         renderLines();
         webAdd("resources", evt.items);
+      } else if (evt.type === "pan") {
+        lines.push(`✓ 网盘分享链接：${evt.count} 条`);
+        renderLines();
+        webAdd("resources", evt.items);
       } else if (evt.type === "sniff_start") {
         lines.push(`嗅探 ${evt.total} 个结果页（查找 magnet / .torrent / ed2k / 图片 / 压缩包 …）…`);
         renderLines();
@@ -457,10 +487,12 @@ async function doWebSearch(q, seq) {
 
     renderWebStatus(finalData);
 
-    // 收尾：把 done 里的全量列表也并进来（多关键字 / 去重兼容），并刷新两个列表的按钮状态
+    // 收尾：把 done 里的全量列表也并进来（多关键字 / 去重兼容），按后端排好的顺序重排，并刷新按钮状态
     web.streaming = false;
     webAdd("pages", finalData.results || []);
     webAdd("resources", finalData.resources || []);
+    webReorder("resources", finalData.resources || []);
+    webReorder("pages", finalData.results || []);
     webSync("pages");
     webSync("resources");
   } catch (err) {

@@ -342,7 +342,50 @@ def search_images(query: str, limit: int = 60) -> list[dict]:
     return merged
 
 
+# 资源展示排序：真资源在前，图片类（含图片搜索）放最后
+_KIND_RANK = {"magnet": 0, "torrent": 1, "ed2k": 2, "pan": 3, "file": 4, "image": 5}
+
+
 # ===== 结果页资源嗅探 =====
+_BILI_VIDEO_RE = re.compile(r"bilibili\.com/video/(BV[0-9A-Za-z]{10}|av\d+)", re.IGNORECASE)
+_BILI_READ_RE = re.compile(r"bilibili\.com/read/(?:cv|mobile/)?(\d+)", re.IGNORECASE)
+
+
+def bilibili_extra(url: str) -> list[dict]:
+    """B 站视频 / 专栏的简介里经常放网盘链接 —— 走官方 API 拿简介 + 标签再嗅一遍。"""
+    try:
+        video = _BILI_VIDEO_RE.search(url)
+        if video:
+            vid = video.group(1)
+            key = "bvid" if vid.lower().startswith("bv") else "aid"
+            data = json.loads(
+                _fetch(
+                    f"https://api.bilibili.com/x/web-interface/view?{key}={vid}",
+                    timeout=SNIFF_TIMEOUT,
+                    headers={"Referer": "https://www.bilibili.com/"},
+                )
+            )
+            info = data.get("data") or {}
+            text = " ".join(str(info.get(k) or "") for k in ("title", "desc", "dynamic"))
+            return crawler.parse_pan_links(text, url)
+        read = _BILI_READ_RE.search(url)
+        if read:
+            data = json.loads(
+                _fetch(
+                    f"https://api.bilibili.com/x/article/view?id={read.group(1)}",
+                    timeout=SNIFF_TIMEOUT,
+                    headers={"Referer": "https://www.bilibili.com/"},
+                )
+            )
+            info = data.get("data") or {}
+            text = " ".join(str(info.get(k) or "") for k in ("title", "summary", "content"))
+            text = html_lib.unescape(re.sub(r"<[^>]+>", " ", text))
+            return crawler.parse_pan_links(text, url)
+    except Exception:  # noqa: BLE001 —— B 站接口抽风不影响正常嗅探
+        return []
+    return []
+
+
 def sniff_result_pages(
     urls: list[str],
     timeout: float = SNIFF_TIMEOUT,
@@ -356,7 +399,15 @@ def sniff_result_pages(
     errors_by_index: dict[int, str] = {}
 
     def fetch_one(url: str) -> list[dict]:
-        return crawler.extract_items(_fetch(url, timeout=timeout), url)
+        items = crawler.extract_items(_fetch(url, timeout=timeout), url)
+        # B 站：页面正文在 JS 里，简介靠 API 补
+        extra = bilibili_extra(url)
+        if extra:
+            known = {crawler.item_key(i) for i in items}
+            for item in extra:
+                if crawler.item_key(item) not in known:
+                    items.append(item)
+        return items
 
     with ThreadPoolExecutor(max_workers=min(6, max(1, len(urls)))) as pool:
         futures = {pool.submit(fetch_one, url): i for i, url in enumerate(urls)}
@@ -416,7 +467,8 @@ def web_search(
     selected = [e for e in (engine_ids or list(ENGINES)) if e in ENGINES] or list(ENGINES)
     variants = [query]
     if expand:
-        variants += [f"{query} magnet", f"{query} ed2k"]
+        # 中文关键字加「下载 / 磁力」比只加 magnet / ed2k 更容易命中资源页
+        variants += [f"{query} 下载", f"{query} 磁力", f"{query} ed2k"]
 
     def run_task(eid: str, term: str) -> list[dict]:
         fn: Callable[[str, int], list[dict]] = ENGINES[eid]["search"]
@@ -517,11 +569,34 @@ def web_search(
         for eid in selected
     ]
 
+    # 搜索结果本身的 URL / 标题 / 摘要里也可能直接带着网盘链接（贴吧、论坛、抄文站…）
+    pan_items: list[dict] = []
+    seen_pan: set[str] = set()
+    for result in merged:
+        blob = " ".join(str(result.get(key) or "") for key in ("url", "title", "snippet"))
+        for item in crawler.parse_pan_links(blob, result.get("url") or ""):
+            link = item.get("link") or ""
+            if link and link not in seen_pan:
+                seen_pan.add(link)
+                pan_items.append(item)
+    if pan_items:
+        emit({"type": "pan", "count": len(pan_items), "items": pan_items})
+
     def priority(result: dict) -> int:
-        text = f"{result.get('title', '')} {result.get('url', '')}".lower()
-        if any(k in text for k in ("magnet", "torrent", "ed2k", "种子", "磁力")):
+        text = " ".join(
+            str(result.get(key) or "") for key in ("title", "url", "snippet")
+        ).lower()
+        # 0：一看就是资源页（磁力 / 种子 / 网盘 / 提取码）
+        if any(
+            k in text
+            for k in ("magnet", "torrent", "ed2k", "种子", "磁力", "提取码", "网盘", " pan.", "pan.baidu", "pan.quark")
+        ):
             return 0
-        if any(k in text for k in ("download", "下载", "镜像")):
+        # 3：百科 / 词典 / 维基这类页面基本不会有资源，排到最后
+        if any(k in text for k in ("百科", "baike", "wiki", "zdic", "汉典", "字典", "词典")):
+            return 3
+        # 1：下载 / 资源类页面
+        if any(k in text for k in ("download", "下载", "资源", "镜像", "百度云", "蓝光", "字幕组")):
             return 1
         return 2
 
@@ -552,16 +627,17 @@ def web_search(
         ),
     )
 
-    # 图片 + 结果页嗅探到的资源合并去重（图片在前）
+    # 网盘 + 图片 + 结果页嗅探到的资源合并去重，再按「像不像资源」排序
     resources: list[dict] = []
     seen_res: set[str] = set()
-    for item in [*images, *sniffed]:
+    for item in [*pan_items, *images, *sniffed]:
         key = crawler.item_key(item) or item.get("link") or ""
         if key and key in seen_res:
             continue
         if key:
             seen_res.add(key)
         resources.append(item)
+    resources.sort(key=lambda it: _KIND_RANK.get(it.get("kind") or "", 6))
     emit({"type": "sniff_done", "total": len(resources)})
 
     return {

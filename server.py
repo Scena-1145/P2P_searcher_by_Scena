@@ -283,7 +283,8 @@ class Handler(SimpleHTTPRequestHandler):
                 payload = json.dumps(event, ensure_ascii=False)
                 self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
                 self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
+            except OSError:
+                # 前端切了新关键词 / 关页 → 连接断了（Windows 是 ConnectionAbortedError，属 OSError）
                 pass
 
         try:

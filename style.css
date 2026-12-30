@@ -800,6 +800,12 @@ select:hover {
 }
 
 /* 普通文件链接按文件类型上色（图片/视频/音频一组、压缩包/镜像/软件一组、文档/代码/其他中性）*/
+/* 网盘分享链接：蓝色系，和磁力/种子区分开 */
+.badge-pan {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
 .badge-image,
 .badge-video,
 .badge-audio {

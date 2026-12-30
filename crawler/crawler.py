@@ -39,9 +39,6 @@ TIMEOUT = 15
 _SIZE_TEXT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([KMGT]?)i?B", re.IGNORECASE)
 # ed2k://|file|name|size|hash|/
 _ED2K_RE = re.compile(r"ed2k://\|file\|([^|]+)\|(\d+)\|([0-9a-fA-F]{32})\|/?", re.IGNORECASE)
-# <img> 的图片地址（懒加载属性优先于 src）
-_IMG_SRC_RE = re.compile(r'<img\b[^>]*?\b(?:data-src|data-original|src)\s*=\s*"([^"]+)"', re.IGNORECASE)
-
 # 单页最多嗅探多少条（防止一个图墙页面把内存吃光）
 MAX_ITEMS_PER_PAGE = 300
 # 纯站点资源（图标 / 字体 / 脚本样式 / 网页链接），不是用户想下载的「文件」
@@ -49,6 +46,64 @@ _SKIP_EXTS = {
     "ico", "svg", "js", "css", "map", "woff", "woff2", "ttf", "eot", "otf",
     "html", "htm", "php", "asp", "aspx", "jsp", "shtml", "cfm",
 }
+# 站点杂项路径 / 文件名（静态资源、广告位、占位图…）不算资源
+_NOISE_URL_RE = re.compile(r"/(?:static|assets?|skin|templates?|themes?|vendor|dist|common|public)/", re.I)
+_NOISE_NAME_RE = re.compile(
+    r"(?:^|[/_\-.])(?:logo|icon|favicon|avatar|sprite|banner|thumb\w*|qrcode|pixel|spacer|"
+    r"blank|loading|placeholder|btn|button|bg|rss|feed|sitemap)(?:[/_\-.0-9]|$)",
+    re.I,
+)
+# 链接文字一看就不是资源的（营业执照 / 备案 / 二维码…），主要防站点页脚/侧栏图
+_NOISE_TEXT_RE = re.compile(r"营业执照|许可证|备案|二维码|公众号|微信|免责声明|使用协议|隐私政策|营业执照")
+# 页面后缀：不是下载文件
+_PAGE_EXTS = (".html", ".htm", ".shtml")
+
+# ===== 网盘分享链接（中文资源站最常见的「在线资源链接」）=====
+_PAN_RE = re.compile(
+    r"(?:https?://)?(?:"
+    r"pan\.baidu\.com/s/[\w\-]+|yun\.baidu\.com/s/[\w\-]+"
+    r"|pan\.quark\.cn/s/[\w\-]+"
+    r"|(?:www\.)?(?:aliyundrive|alipan)\.com/s/[\w\-]+"
+    r"|115(?:cdn)?\.com/s/[\w\-]+"
+    r"|cloud\.189\.cn/(?:t|web/share)/[\w\-]+"
+    r"|(?:www\.)?lanzou[a-z]?\.com/[\w\-]+"
+    r"|(?:www\.)?123pan\.com/s/[\w\-]+"
+    r"|pan\.xunlei\.com/s/[\w\-]+"
+    r"|pan\.uc\.cn/s/[\w\-]+"
+    r"|share\.weiyun\.com/[\w\-]+"
+    r"|(?:www\.)?mega\.nz/(?:file|folder)/[\w#\-]+"
+    r"|drive\.google\.com/(?:file/d/|drive/folders/)[\w\-]+"
+    r"|1drv\.ms/[\w]+"
+    r")",
+    re.IGNORECASE,
+)
+_PAN_PLATFORMS = (
+    ("baidu", "百度网盘"),
+    ("quark", "夸克网盘"),
+    ("aliyundrive", "阿里云盘"),
+    ("alipan", "阿里云盘"),
+    ("189", "天翼云盘"),
+    ("lanzou", "蓝奏云"),
+    ("123pan", "123 云盘"),
+    ("xunlei", "迅雷云盘"),
+    ("uc.cn", "UC 网盘"),
+    ("weiyun", "微云"),
+    ("115", "115"),
+    ("mega", "MEGA"),
+    ("google", "Google Drive"),
+    ("1drv", "OneDrive"),
+)
+# 提取码 / 密码（网盘链接后面往往跟着）
+_PAN_CODE_RE = re.compile(r"(?:提取码|访问码|密码)\s*[:：=]?\s*([0-9A-Za-z]{4})")
+
+# 跳转 / 中转链接里的真实地址（例：/go?url=https%3A%2F%2F...）
+_UNWRAP_KEYS = (
+    "url", "u", "u2", "target", "to", "link", "href", "redirect", "redirect_url",
+    "jump", "go", "dest", "destination", "down", "dl", "file", "src",
+)
+# 直链下载端点（路径 / 参数里带 download 这种）
+_DOWNLOAD_HINT_RE = re.compile(r"(?:/download|/down/|/dl/|[?&](?:dl|down|download)=)", re.I)
+
 
 _UNIT_BYTES = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
 
@@ -123,16 +178,81 @@ def item_key(item: dict) -> str:
     return (item.get("hash") or "").lower() or (item.get("link") or "")
 
 
-def _file_item(url: str, text: str, page_url: str) -> dict | None:
-    """普通文件链接（图片 / 压缩包 / 视频 / 文档…）→ 条目；不是已知类型返回 None。"""
+def _unwrap_url(url: str) -> str:
+    """把跳转 / 中转链接里的真实地址解出来（?url= / ?u= / ?target= / ?dl= …）。"""
+    query = urlparse(url).query
+    if not query:
+        return url
+    params = parse_qs(query)
+    for key in _UNWRAP_KEYS:
+        for value in params.get(key, []):
+            value = value.strip()
+            if value.lower().startswith(("http://", "https://")):
+                return value
+    return url
+
+
+def _pan_platform(url: str) -> str:
+    host = urlparse(url).netloc.lower()
+    for key, name in _PAN_PLATFORMS:
+        if key in host:
+            return name
+    return "网盘"
+
+
+def parse_pan_links(text: str, page_url: str = "") -> list[dict]:
+    """从文本 / HTML 里抽出网盘分享链接（顺带把后面的提取码带上），返回资源条目。"""
+    if not text:
+        return []
+    items: list[dict] = []
+    seen: set[str] = set()
+    for match in _PAN_RE.finditer(text):
+        raw = match.group(0)
+        url = raw if raw.lower().startswith("http") else "https://" + raw
+        if url in seen:
+            continue
+        seen.add(url)
+        tail = text[match.end() : match.end() + 80]
+        code_match = _PAN_CODE_RE.search(tail)
+        code = code_match.group(1) if code_match else ""
+        platform = _pan_platform(url)
+        items.append(
+            {
+                "kind": "pan",
+                "name": f"{platform}（提取码 {code}）" if code else f"{platform} 分享",
+                "size": 0,
+                "hash": "",
+                "link": url,
+                "source": page_url or url,
+                "ext": "",
+                "category": "",
+                "platform": platform,
+                "code": code,
+            }
+        )
+    return items
+
+
+def _file_item(url: str, text: str, page_url: str, allow_image: bool = True) -> dict | None:
+    """普通文件链接（图片 / 压缩包 / 视频 / 文档…）→ 条目；不是真实可下载文件返回 None。"""
     if not url.startswith(("http://", "https://")):
         return None
-    fname = unquote(Path(urlparse(url).path).name)
+    parsed_url = urlparse(url)
+    path = unquote(parsed_url.path)
+    fname = Path(path).name
     ext = filetypes.extension_of(fname)
     if not ext or ext in _SKIP_EXTS:
         return None
     category = filetypes.category_of(fname)
     if category == filetypes.OTHER["id"]:
+        return None
+    if category == "image" and not allow_image:
+        return None
+    # 屏蔽非下载链接：站点静态资源目录 / 图标、按钮、占位图这类文件名
+    if _NOISE_URL_RE.search(path) or _NOISE_NAME_RE.search(fname):
+        return None
+    # 图片链接的文字写着「营业执照 / 备案 / 二维码」这类，是站点页脚，不是资源
+    if category == "image" and _NOISE_TEXT_RE.search(text or ""):
         return None
     return {
         "kind": "file",
@@ -205,9 +325,30 @@ def extract_items(html: str, page_url: str, max_items: int = MAX_ITEMS_PER_PAGE)
             continue
 
         # 普通文件链接（图片 / 压缩包 / 视频 / 文档…）
+        resolved = _unwrap_url(urljoin(page_url, href))
         file_item = _file_item(resolved, text, page_url)
         if file_item:
             add(file_item)
+            continue
+
+        # 没有后缀但明显是下载端点（?dl= / /download/ …），且链接文字写着「下载」才收
+        if (
+            _DOWNLOAD_HINT_RE.search(resolved)
+            and not urlparse(resolved).path.lower().endswith(_PAGE_EXTS)
+            and re.search(r"下载|download|点击|点此|立即", text or "", re.IGNORECASE)
+        ):
+            add(
+                {
+                    "kind": "file",
+                    "name": " ".join((text or "").split()) or Path(urlparse(resolved).path).name or "下载链接",
+                    "size": 0,
+                    "hash": "",
+                    "link": resolved,
+                    "source": page_url,
+                    "ext": "",
+                    "category": filetypes.OTHER["id"],
+                }
+            )
 
     # 2) ed2k 可能出现在 onclick / 纯文本里，直接在源码里匹配
     for match in _ED2K_RE.finditer(html):
@@ -243,14 +384,16 @@ def extract_items(html: str, page_url: str, max_items: int = MAX_ITEMS_PER_PAGE)
             }
         )
 
-    # 4) <img> 图片（图墙 / 相册页想「像搜索引擎一样」全列出来）
-    for match in _IMG_SRC_RE.finditer(html):
-        src = html_lib.unescape(match.group(1)).strip()
-        if not src or src.startswith("data:"):
-            continue
-        file_item = _file_item(urljoin(page_url, src), "", page_url)
+    # 3.5) 正文纯文本里的直链（例如「直链：https://cdn.x.com/xxx.mkv」）
+    #     只收非图片文件；内联的 .jpg/.png 基本都是页面配图，不算资源
+    for match in re.finditer(r'https?://[^\s"\'<>）)】}]+', unescaped, re.IGNORECASE):
+        file_item = _file_item(_unwrap_url(match.group(0)), "", page_url, allow_image=False)
         if file_item:
             add(file_item)
+
+    # 4) 网盘分享链接（href 里和正文纯文本里都常出现，顺带把提取码带上）
+    for pan_item in parse_pan_links(unescaped, page_url):
+        add(pan_item)
 
     return items
 
