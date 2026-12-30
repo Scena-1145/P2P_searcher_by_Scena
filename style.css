@@ -157,8 +157,8 @@ textarea,
 .site-header-inner {
   width: 100%;
   max-width: 100%;
-  /* 亚克力（acrylic）：45% 透明度底色 + 背景模糊/提饱和 */
-  background: color-mix(in oklab, var(--md-surface) 45%, transparent);
+  /* 亚克力（acrylic）：22.33% 透明度底色 + 背景模糊/提饱和 */
+  background: color-mix(in oklab, var(--md-surface) 22.33%, transparent);
   backdrop-filter: blur(20px) saturate(160%);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   transition: all 0.3s ease;
@@ -170,7 +170,7 @@ textarea,
 
 .site-header.scrolled .site-header-inner {
   max-width: 56rem;
-  background: color-mix(in oklab, var(--md-surface-container) 45%, transparent);
+  background: color-mix(in oklab, var(--md-surface-container) 22.33%, transparent);
   border-radius: var(--md-shape-xl);
   box-shadow:
     0 1px 3px rgb(0 0 0 / 0.12),
