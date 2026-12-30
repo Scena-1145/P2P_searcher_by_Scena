@@ -415,16 +415,20 @@ button:disabled {
   transition: transform 0.5s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.sweep-btn:hover,
-.sweep-btn:focus-visible {
+.sweep-btn:not(:disabled):hover,
+.sweep-btn:not(:disabled):focus-visible {
   border-color: transparent;
   background-color: transparent;
   color: var(--cf-primary-fg);
 }
 
-.sweep-btn:hover::before,
-.sweep-btn:focus-visible::before {
+.sweep-btn:not(:disabled):hover::before,
+.sweep-btn:not(:disabled):focus-visible::before {
   transform: translateX(0);
+}
+
+.sweep-btn:disabled {
+  border-color: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -467,11 +471,6 @@ button:not(.nav-btn):not(.sweep-btn):not(:disabled):focus-visible::before,
   .item-actions a::before {
     transition: none;
   }
-}
-
-/* 主色底的按钮（抓取并入库）：hover 时从左扫入更深一层的 hover 主色 */
-#btn-crawl {
-  --sweep-cover: var(--app-accent-hover);
 }
 
 .result-info {
