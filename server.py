@@ -6,7 +6,9 @@
 
 提供:
     GET  /               前端搜索页（index.html / style.css / app.js）
-    GET  /api/search     搜索索引：?q=&kind=&sort=&page=&pageSize=
+    GET  /api/search     搜索本地索引：?q=&kind=&sort=&page=&pageSize=
+    GET  /api/websearch  联网搜索（直接调用搜索引擎 + 嗅探结果页）：?q=&engines=&limit=&sniff=
+    GET  /api/engines    列出已接入的搜索引擎
     GET  /api/stats      索引概况
     POST /api/crawl      触发嗅探：{"urls": ["https://..."], "limit": 100, "delay": 0.5}
 """
@@ -21,7 +23,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from crawler import crawler
+from crawler import crawler, engines
 
 ROOT = Path(__file__).resolve().parent
 INDEX = ROOT / "data" / "index.json"
@@ -126,6 +128,31 @@ class Handler(SimpleHTTPRequestHandler):
 
         if url.path == "/api/stats":
             return self._json(stats())
+
+        if url.path == "/api/engines":
+            return self._json({"engines": engines.list_engines()})
+
+        if url.path == "/api/websearch":
+            qs = parse_qs(url.query)
+            q = (qs.get("q") or [""])[0].strip()
+            if not q:
+                return self._json({"error": "缺少 q 参数"}, 400)
+
+            raw_engines = (qs.get("engines") or [""])[0].strip()
+            engine_ids = [e.strip() for e in raw_engines.split(",") if e.strip()] or None
+            try:
+                per_engine = int((qs.get("limit") or ["10"])[0])
+                sniff_limit = int((qs.get("sniff") or ["6"])[0])
+            except ValueError:
+                per_engine, sniff_limit = 10, 6
+
+            result = engines.web_search(
+                q,
+                engine_ids=engine_ids,
+                per_engine=max(1, min(per_engine, 20)),
+                sniff_limit=max(0, min(sniff_limit, 10)),
+            )
+            return self._json(result)
 
         return super().do_GET()
 

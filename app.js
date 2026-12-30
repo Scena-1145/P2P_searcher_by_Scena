@@ -2,7 +2,8 @@
 
 // ============================================================
 // P2P Searcher by Scena —— 前端脚本（原生 JS，无构建）
-// 调用本地 server.py 的 /api/search /api/stats /api/crawl
+// P2P 搜索页：实时调用搜索引擎（/api/websearch）+ 嗅探结果页 + 本地索引
+// 嗅探页：手动输入 URL 抓取入库（/api/crawl）
 // ============================================================
 
 const $ = (id) => document.getElementById(id);
@@ -14,6 +15,7 @@ const state = {
   page: 1,
   pageSize: 20,
   total: 0,
+  seq: 0, // 搜索请求序号：丢弃过期的异步结果
 };
 
 const KIND_LABEL = { magnet: "磁力", torrent: "种子", ed2k: "eD2k" };
@@ -77,16 +79,203 @@ async function loadStats() {
     if (s.generatedAt) parts.push(`更新于 ${formatTime(s.generatedAt)}`);
     $("stats").textContent = parts.join(" · ");
   } catch {
-    $("stats").textContent = "索引不可用（请先运行 python server.py）";
+    $("stats").textContent = "服务不可用（请先运行 python server.py）";
   }
 }
 
-// ===== 搜索 =====
-async function doSearch(page = 1) {
+// ===== 资源卡片（本地索引 & 联网嗅探共用）=====
+function buildItemCard(item, query) {
+  const row = document.createElement("div");
+  row.className = "item";
+
+  const main = document.createElement("div");
+  main.className = "item-main";
+  const badge = document.createElement("span");
+  badge.className = `badge badge-${item.kind}`;
+  badge.textContent = KIND_LABEL[item.kind] || item.kind;
+  const title = document.createElement("span");
+  title.className = "title";
+  title.innerHTML = highlight(item.name || "(未命名)", query);
+  title.title = item.name || "";
+  main.append(badge, title);
+
+  const meta = document.createElement("div");
+  meta.className = "item-meta";
+  const size = document.createElement("span");
+  size.textContent = formatSize(item.size);
+  const source = document.createElement("span");
+  source.textContent = sourceHost(item.source);
+  meta.append(size, source);
+  const timeText = formatTime(item.added_at);
+  if (timeText) {
+    const time = document.createElement("span");
+    time.textContent = timeText;
+    meta.append(time);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "item-actions";
+  const copyBtn = document.createElement("button");
+  copyBtn.textContent = "复制链接";
+  copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(item.link);
+      copyBtn.textContent = "已复制 ✓";
+    } catch {
+      copyBtn.textContent = "复制失败";
+    }
+    setTimeout(() => (copyBtn.textContent = "复制链接"), 1500);
+  };
+  const openLink = document.createElement("a");
+  openLink.href = item.link;
+  openLink.target = "_blank";
+  openLink.rel = "noreferrer noopener";
+  openLink.textContent = "打开链接";
+  actions.append(copyBtn, openLink);
+
+  row.append(main, meta, actions);
+  return row;
+}
+
+function renderResourceList(container, items, query, emptyText) {
+  container.innerHTML = "";
+  if (!items || items.length === 0) {
+    if (emptyText) {
+      const div = document.createElement("div");
+      div.className = "empty";
+      div.textContent = emptyText;
+      container.appendChild(div);
+    }
+    return;
+  }
+  for (const item of items) container.appendChild(buildItemCard(item, query));
+}
+
+// ===== 联网搜索 =====
+function renderWebStatus(data) {
+  const parts = (data.engines || []).map((e) =>
+    e.ok
+      ? `${escapeHtml(e.name)} ${e.count} 条`
+      : `<span class="err">${escapeHtml(e.name)} 失败</span>`,
+  );
+  parts.push(`嗅探 ${data.sniffedPages} 个结果页`);
+  $("web-status").innerHTML = `联网搜索「${escapeHtml(data.query)}」：${parts.join(" · ")}`;
+}
+
+function renderWebPages(pages, query) {
+  const box = $("web-pages");
+  box.innerHTML = "";
+  for (const p of pages) {
+    const row = document.createElement("div");
+    row.className = "web-page";
+
+    const link = document.createElement("a");
+    link.className = "wp-title";
+    link.href = p.url;
+    link.target = "_blank";
+    link.rel = "noreferrer noopener";
+    link.innerHTML = highlight(p.title || "(无标题)", query);
+    link.title = p.title || "";
+
+    const meta = document.createElement("div");
+    meta.className = "wp-meta";
+    const tag = document.createElement("span");
+    tag.className = "engine-tag";
+    tag.textContent = p.engine || "";
+    const url = document.createElement("span");
+    url.className = "wp-url";
+    url.textContent = p.url;
+    meta.append(tag, url);
+
+    row.append(link, meta);
+    if (p.snippet) {
+      const sn = document.createElement("div");
+      sn.className = "wp-snippet";
+      sn.textContent = p.snippet;
+      row.appendChild(sn);
+    }
+    box.appendChild(row);
+  }
+}
+
+async function doWebSearch(q, seq) {
+  $("web-status").innerHTML = `正在联网搜索「${escapeHtml(q)}」…（并行调用 Bing / 百度 / 360 搜索，并嗅探结果页）`;
+  $("web-resources").innerHTML = "";
+  $("web-pages").innerHTML = "";
+  $("web-res-title").hidden = true;
+  $("web-pages-title").hidden = true;
+
+  try {
+    const res = await fetch(`/api/websearch?q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    if (seq !== state.seq) return; // 已有更新的搜索，丢弃旧结果
+    if (data.error) throw new Error(data.error);
+
+    renderWebStatus(data);
+
+    const resources = data.resources || [];
+    $("web-res-title").hidden = false;
+    $("web-res-title").innerHTML = `联网嗅探到的资源 <span class="count">(${resources.length})</span>`;
+    renderResourceList(
+      $("web-resources"),
+      resources,
+      q,
+      "本次搜索结果页里没有嗅探到资源链接（magnet / .torrent / eD2k）",
+    );
+
+    const pages = data.results || [];
+    $("web-pages-title").hidden = false;
+    $("web-pages-title").innerHTML = `网页搜索结果 <span class="count">(${pages.length})</span>`;
+    renderWebPages(pages, q);
+  } catch (err) {
+    if (seq !== state.seq) return;
+    $("web-status").innerHTML = `<span class="err">联网搜索失败：${escapeHtml(err.message)}</span>`;
+  }
+}
+
+function clearWebSection() {
+  $("web-status").textContent = "";
+  $("web-res-title").hidden = true;
+  $("web-pages-title").hidden = true;
+  $("web-resources").innerHTML = "";
+  $("web-pages").innerHTML = "";
+}
+
+// ===== 本地索引搜索 =====
+function renderLocalResults(items) {
+  const box = $("results");
+  box.innerHTML = "";
+  const title = $("local-title");
+
+  if (items && items.length > 0) {
+    title.hidden = false;
+    title.innerHTML = `本地索引结果 <span class="count">(${state.total})</span>`;
+  } else {
+    title.hidden = true;
+  }
+
+  if (!items || items.length === 0) {
+    if (!state.q) {
+      box.innerHTML = `<div class="empty">本地索引为空 —— 切换到「嗅探」页添加来源，抓取并入库后再回来搜索</div>`;
+    }
+    return;
+  }
+  for (const item of items) box.appendChild(buildItemCard(item, state.q));
+}
+
+async function doSearch(page = 1, skipWeb = false) {
   state.page = page;
   state.q = $("q").value.trim();
   state.kind = $("kind").value;
   state.sort = $("sort").value;
+  const seq = ++state.seq;
+
+  // 联网搜索：有查询词时实时调用搜索引擎（浏览器对本地索引的搜索并行进行）
+  if (state.q) {
+    if (!skipWeb) doWebSearch(state.q, seq);
+  } else {
+    clearWebSection();
+  }
 
   const params = new URLSearchParams({
     q: state.q,
@@ -99,75 +288,14 @@ async function doSearch(page = 1) {
   try {
     const res = await fetch(`/api/search?${params}`);
     const data = await res.json();
+    if (seq !== state.seq) return;
     state.total = data.total;
-    renderResults(data.items);
+    renderLocalResults(data.items);
     renderPager(data.total, data.page, data.pageSize);
-    $("result-info").textContent = data.total > 0 ? `找到 ${data.total} 条结果` : "";
+    $("result-info").textContent = data.total > 0 ? `本地索引：找到 ${data.total} 条结果` : "";
   } catch (err) {
-    $("result-info").textContent = "搜索失败：" + err.message;
-    $("results").innerHTML = `<div class="empty">无法连接服务，请确认已运行 python server.py</div>`;
-  }
-}
-
-function renderResults(items) {
-  const box = $("results");
-  box.innerHTML = "";
-
-  if (!items || items.length === 0) {
-    box.innerHTML = `<div class="empty">${
-      state.q ? "没有匹配的结果，换个关键词试试" : "索引为空 —— 切换到「嗅探」页添加来源，抓取并入库后再回来搜索"
-    }</div>`;
-    return;
-  }
-
-  for (const item of items) {
-    const row = document.createElement("div");
-    row.className = "item";
-
-    const main = document.createElement("div");
-    main.className = "item-main";
-    const badge = document.createElement("span");
-    badge.className = `badge badge-${item.kind}`;
-    badge.textContent = KIND_LABEL[item.kind] || item.kind;
-    const title = document.createElement("span");
-    title.className = "title";
-    title.innerHTML = highlight(item.name || "(未命名)", state.q);
-    title.title = item.name || "";
-    main.append(badge, title);
-
-    const meta = document.createElement("div");
-    meta.className = "item-meta";
-    const size = document.createElement("span");
-    size.textContent = formatSize(item.size);
-    const source = document.createElement("span");
-    source.textContent = sourceHost(item.source);
-    const time = document.createElement("span");
-    time.textContent = formatTime(item.added_at);
-    meta.append(size, source);
-    if (time.textContent) meta.append(time);
-
-    const actions = document.createElement("div");
-    actions.className = "item-actions";
-    const copyBtn = document.createElement("button");
-    copyBtn.textContent = "复制链接";
-    copyBtn.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(item.link);
-        copyBtn.textContent = "已复制 ✓";
-      } catch {
-        copyBtn.textContent = "复制失败";
-      }
-      setTimeout(() => (copyBtn.textContent = "复制链接"), 1500);
-    };
-    const openLink = document.createElement("a");
-    openLink.href = item.link;
-    openLink.target = "_blank";
-    openLink.rel = "noreferrer noopener";
-    openLink.textContent = "打开链接";
-    actions.append(copyBtn, openLink);
-
-    row.append(main, meta, actions);
-    box.appendChild(row);
+    if (seq !== state.seq) return;
+    $("result-info").textContent = "本地索引搜索失败：" + err.message;
   }
 }
 
@@ -180,7 +308,7 @@ function renderPager(total, page, pageSize) {
   const prev = document.createElement("button");
   prev.textContent = "上一页";
   prev.disabled = page <= 1;
-  prev.onclick = () => doSearch(page - 1);
+  prev.onclick = () => doSearch(page - 1, true);
 
   const info = document.createElement("span");
   info.textContent = `第 ${page} / ${pages} 页`;
@@ -188,12 +316,31 @@ function renderPager(total, page, pageSize) {
   const next = document.createElement("button");
   next.textContent = "下一页";
   next.disabled = page >= pages;
-  next.onclick = () => doSearch(page + 1);
+  next.onclick = () => doSearch(page + 1, true);
 
   box.append(prev, info, next);
 }
 
 // ===== 爬虫 / 嗅探 =====
+function renderCrawlResults(data) {
+  const box = $("crawl-results");
+  box.innerHTML = "";
+  for (const page of data.pages || []) {
+    const row = document.createElement("div");
+    row.className = "crawl-item";
+    const url = document.createElement("div");
+    url.textContent = page.url;
+    const detail = document.createElement("div");
+    if (page.error) {
+      detail.innerHTML = `<span class="err">抓取失败：</span>${escapeHtml(page.error)}`;
+    } else {
+      detail.textContent = `嗅探 ${page.found} 条，新增 ${page.added} 条`;
+    }
+    row.append(url, detail);
+    box.appendChild(row);
+  }
+}
+
 async function doCrawl() {
   const urls = $("crawl-urls")
     .value.split(/\n/)
@@ -225,31 +372,11 @@ async function doCrawl() {
       `完成：新增 ${data.added} 条，索引共 ${data.total} 条` + (failed ? `，${failed} 个页面失败` : "");
     renderCrawlResults(data);
     await loadStats();
-    await doSearch(1);
+    await doSearch(1, true); // 只刷新本地索引结果，不重复触发联网搜索
   } catch (err) {
     $("crawl-status").textContent = "抓取失败：" + err.message;
   } finally {
     btn.disabled = false;
-  }
-}
-
-// ===== 嗅探结果 =====
-function renderCrawlResults(data) {
-  const box = $("crawl-results");
-  box.innerHTML = "";
-  for (const page of data.pages || []) {
-    const row = document.createElement("div");
-    row.className = "crawl-item";
-    const url = document.createElement("div");
-    url.textContent = page.url;
-    const detail = document.createElement("div");
-    if (page.error) {
-      detail.innerHTML = `<span class="err">抓取失败：</span>${escapeHtml(page.error)}`;
-    } else {
-      detail.textContent = `嗅探 ${page.found} 条，新增 ${page.added} 条`;
-    }
-    row.append(url, detail);
-    box.appendChild(row);
   }
 }
 
@@ -266,7 +393,7 @@ function showPage(name) {
     $(`nav-${id}`).classList.toggle("active", id === page);
   }
   if (location.hash !== `#${page}`) history.replaceState(null, "", `#${page}`);
-  if (page === "p2p" && changed) doSearch(state.page);
+  if (page === "p2p" && changed) doSearch(state.page, true); // 切回搜索页只刷新本地索引
 }
 
 // ===== 事件绑定 =====
@@ -276,8 +403,8 @@ $("btn-search").onclick = () => doSearch(1);
 $("q").addEventListener("keydown", (e) => {
   if (e.key === "Enter") doSearch(1);
 });
-$("kind").onchange = () => doSearch(1);
-$("sort").onchange = () => doSearch(1);
+$("kind").onchange = () => doSearch(1, true);
+$("sort").onchange = () => doSearch(1, true);
 $("btn-crawl").onclick = doCrawl;
 
 // ===== 初始化 =====

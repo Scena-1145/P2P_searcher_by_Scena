@@ -37,6 +37,19 @@
         <button id="btn-search">搜索</button>
       </section>
 
+      <!-- 联网搜索：直接调用搜索引擎 + 嗅探结果页 -->
+      <section id="web-section">
+        <div id="web-status" class="web-status"></div>
+
+        <h2 class="section-title" id="web-res-title" hidden></h2>
+        <section id="web-resources" class="results"></section>
+
+        <h2 class="section-title" id="web-pages-title" hidden></h2>
+        <section id="web-pages" class="web-pages"></section>
+      </section>
+
+      <!-- 本地索引结果 -->
+      <h2 class="section-title" id="local-title" hidden></h2>
       <section id="result-info" class="result-info"></section>
       <section id="results" class="results"></section>
       <nav id="pager" class="pager"></nav>

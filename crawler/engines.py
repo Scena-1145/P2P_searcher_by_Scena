@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""搜索引擎适配层
+
+每个引擎适配器只做一件事：给定关键词 → 返回网页结果列表
+    [{"engine": "bing", "title": "...", "url": "...", "snippet": "..."}]
+
+search_engines() 并发调用多个引擎；
+web_search() 在搜索结果基础上，对前几个结果页做资源嗅探
+（magnet / .torrent / ed2k），复用 crawler.extract_items。
+
+仅依赖 Python 标准库。
+"""
+
+from __future__ import annotations
+
+import html as html_lib
+import re
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Callable
+
+from . import crawler
+
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+TIMEOUT = 12
+SNIFF_TIMEOUT = 8
+
+
+# ===== 基础工具 =====
+def _fetch(url: str, timeout: float = TIMEOUT) -> str:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+        charset = resp.headers.get_content_charset() or "utf-8"
+        try:
+            return raw.decode(charset, errors="replace")
+        except LookupError:
+            return raw.decode("utf-8", errors="replace")
+
+
+def _strip_tags(fragment: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", fragment or "")
+    text = html_lib.unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+# ===== 各引擎解析器（纯函数，便于离线测试）=====
+def parse_bing(page: str, limit: int = 10) -> list[dict]:
+    """解析 cn.bing.com 结果页。"""
+    results: list[dict] = []
+    blocks = re.findall(r'<li class="b_algo"[\s\S]*?(?=<li class="b_algo"|</ol>)', page)
+    for block in blocks:
+        match = re.search(r'<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)</a>', block)
+        if not match:
+            continue
+        href = html_lib.unescape(match.group(1))
+        title = _strip_tags(match.group(2))
+        if not title:
+            continue
+        snip = re.search(r"<p[^>]*>([\s\S]*?)</p>", block)
+        snippet = _strip_tags(snip.group(1)) if snip else ""
+        results.append({"engine": "bing", "title": title, "url": href, "snippet": snippet[:300]})
+        if len(results) >= limit:
+            break
+    return results
+
+
+def parse_so360(page: str, limit: int = 10) -> list[dict]:
+    """解析 www.so.com 结果页。"""
+    results: list[dict] = []
+    for match in re.finditer(r'<h3[^>]*class="res-title[^"]*"[^>]*>([\s\S]*?)</h3>', page):
+        inner = match.group(1)
+        anchor = re.search(r"<a[^>]*>([\s\S]*?)</a>", inner)
+        if not anchor:
+            continue
+        # 360 在 data-mdurl 里给了真实地址，href 是跳转链接
+        md = re.search(r'data-mdurl="([^"]+)"', inner)
+        href_match = re.search(r'href="([^"]+)"', inner)
+        href = html_lib.unescape(md.group(1)) if md else (html_lib.unescape(href_match.group(1)) if href_match else "")
+        title = _strip_tags(anchor.group(1))
+        if not href or not title:
+            continue
+        after = page[match.end() : match.end() + 2500]
+        desc = re.search(r'<p[^>]*class="res-desc[^"]*"[^>]*>([\s\S]*?)</p>', after)
+        snippet = _strip_tags(desc.group(1)) if desc else ""
+        results.append({"engine": "so360", "title": title, "url": href, "snippet": snippet[:300]})
+        if len(results) >= limit:
+            break
+    return results
+
+
+def parse_baidu(page: str, limit: int = 10) -> list[dict]:
+    """解析 www.baidu.com 结果页（新版页面标题链接 class 含 cosc-title-a）。"""
+    results: list[dict] = []
+    seen: set[str] = set()
+
+    def add(title: str, href: str, snippet: str) -> None:
+        if not title or not href or href in seen:
+            return
+        seen.add(href)
+        results.append({"engine": "baidu", "title": title, "url": href, "snippet": snippet[:300]})
+
+    # 新版结果：<a class="cosc-title-a ..." href="...">标题</a>
+    pattern = re.compile(r'<a[^>]*class="[^"]*cosc-title-a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)</a>')
+    for match in pattern.finditer(page):
+        href = html_lib.unescape(match.group(1))
+        title = _strip_tags(match.group(2))
+        after = page[match.end() : match.end() + 2400]
+        abs_match = re.search(
+            r'<span[^>]*class="[^"]*(?:content-right|c-abstract)[^"]*"[^>]*>([\s\S]*?)</span>', after
+        )
+        snippet = _strip_tags(abs_match.group(1)) if abs_match else ""
+        add(title, href, snippet)
+        if len(results) >= limit:
+            return results
+
+    if results:
+        return results
+
+    # 兜底：老版结构，h3 里的 baidu 跳转链接
+    for match in re.finditer(
+        r'<h3[^>]*>[\s\S]*?<a[^>]*href="(http[^"]*baidu\.com/link\?url=[^"]+)"[^>]*>([\s\S]*?)</a>', page
+    ):
+        add(_strip_tags(match.group(2)), html_lib.unescape(match.group(1)), "")
+        if len(results) >= limit:
+            break
+    return results
+
+
+# ===== 各引擎搜索入口 =====
+def search_bing(query: str, limit: int = 10) -> list[dict]:
+    url = "https://cn.bing.com/search?" + urllib.parse.urlencode({"q": query, "setlang": "zh-CN"})
+    return parse_bing(_fetch(url), limit)
+
+
+def search_baidu(query: str, limit: int = 10) -> list[dict]:
+    url = "https://www.baidu.com/s?" + urllib.parse.urlencode({"wd": query})
+    return parse_baidu(_fetch(url), limit)
+
+
+def search_so360(query: str, limit: int = 10) -> list[dict]:
+    url = "https://www.so.com/s?" + urllib.parse.urlencode({"q": query})
+    return parse_so360(_fetch(url), limit)
+
+
+# ===== 引擎注册表 =====
+ENGINES: dict[str, dict] = {
+    "bing": {"name": "Bing", "search": search_bing},
+    "baidu": {"name": "百度", "search": search_baidu},
+    "so360": {"name": "360 搜索", "search": search_so360},
+}
+
+
+def list_engines() -> list[dict]:
+    return [{"id": eid, "name": cfg["name"]} for eid, cfg in ENGINES.items()]
+
+
+def search_engines(
+    query: str,
+    engine_ids: list[str] | None = None,
+    per_engine: int = 10,
+) -> dict:
+    """并发调用多个搜索引擎，返回 {results: [...], status: [...]}。"""
+    selected = [e for e in (engine_ids or list(ENGINES)) if e in ENGINES] or list(ENGINES)
+
+    def run(eid: str) -> list[dict]:
+        fn: Callable[[str, int], list[dict]] = ENGINES[eid]["search"]
+        return fn(query, per_engine)
+
+    by_engine: dict[str, list[dict]] = {}
+    status: dict[str, dict] = {}
+
+    with ThreadPoolExecutor(max_workers=len(selected)) as pool:
+        futures = {pool.submit(run, eid): eid for eid in selected}
+        for future in as_completed(futures):
+            eid = futures[future]
+            try:
+                items = future.result()
+                by_engine[eid] = items
+                status[eid] = {"id": eid, "name": ENGINES[eid]["name"], "ok": True, "count": len(items), "error": ""}
+            except Exception as exc:  # noqa: BLE001 —— 单个引擎失败不影响其它引擎
+                by_engine[eid] = []
+                status[eid] = {
+                    "id": eid,
+                    "name": ENGINES[eid]["name"],
+                    "ok": False,
+                    "count": 0,
+                    "error": str(exc),
+                }
+
+    # 按注册顺序交替合并：各引擎内部保持原顺序，结果穿插排列
+    merged: list[dict] = []
+    lists = [by_engine.get(eid, []) for eid in selected]
+    max_len = max((len(lst) for lst in lists), default=0)
+    for i in range(max_len):
+        for lst in lists:
+            if i < len(lst):
+                merged.append(lst[i])
+
+    return {
+        "results": merged,
+        "status": [status[eid] for eid in selected],
+    }
+
+
+# ===== 结果页资源嗅探 =====
+def sniff_result_pages(urls: list[str], timeout: float = SNIFF_TIMEOUT) -> list[dict]:
+    """并发抓取一批页面并嗅探资源链接（magnet / .torrent / ed2k）。"""
+    items: list[dict] = []
+    seen: set[str] = set()
+
+    def fetch_one(url: str) -> list[dict]:
+        try:
+            return crawler.extract_items(_fetch(url, timeout=timeout), url)
+        except Exception:  # noqa: BLE001 —— 页面打不开就跳过
+            return []
+
+    with ThreadPoolExecutor(max_workers=min(6, max(1, len(urls)))) as pool:
+        for found in pool.map(fetch_one, urls):
+            for item in found:
+                key = crawler.item_key(item)
+                if key and key not in seen:
+                    seen.add(key)
+                    items.append(item)
+    return items
+
+
+def web_search(
+    query: str,
+    engine_ids: list[str] | None = None,
+    per_engine: int = 10,
+    sniff_limit: int = 6,
+    expand: bool = True,
+) -> dict:
+    """联网搜索：并发调用多个搜索引擎（含资源词扩展查询）+ 对最可能的 N 个结果页做资源嗅探。
+
+    expand=True 时除了原始关键词，还会自动加搜「关键词 magnet」「关键词 ed2k」——
+    更容易命中带资源链接的页面（经典资源嗅探器的做法）。
+    """
+    selected = [e for e in (engine_ids or list(ENGINES)) if e in ENGINES] or list(ENGINES)
+    variants = [query]
+    if expand:
+        variants += [f"{query} magnet", f"{query} ed2k"]
+
+    def run_task(eid: str, term: str) -> list[dict]:
+        fn: Callable[[str, int], list[dict]] = ENGINES[eid]["search"]
+        return fn(term, per_engine)
+
+    # 所有 (引擎 × 查询变体) 一起并发
+    collected: dict[tuple[str, int], list[dict]] = {}
+    ok_engines: set[str] = set()
+    errors: dict[str, str] = {}
+
+    with ThreadPoolExecutor(max_workers=len(selected) * len(variants)) as pool:
+        futures = {}
+        for eid in selected:
+            for vi in range(len(variants)):
+                futures[pool.submit(run_task, eid, variants[vi])] = (eid, vi)
+        for future in as_completed(futures):
+            eid, vi = futures[future]
+            try:
+                collected[(eid, vi)] = future.result()
+                ok_engines.add(eid)
+            except Exception as exc:  # noqa: BLE001 —— 单个任务失败不影响其它
+                collected[(eid, vi)] = []
+                errors[eid] = str(exc)
+
+    # 按「引擎 → 变体顺序」收集并去重
+    per_engine_lists: dict[str, list[dict]] = {eid: [] for eid in selected}
+    seen_urls: set[str] = set()
+    for eid in selected:
+        for vi in range(len(variants)):
+            for result in collected.get((eid, vi), []):
+                url = result.get("url") or ""
+                if url and url in seen_urls:
+                    continue
+                seen_urls.add(url)
+                per_engine_lists[eid].append(result)
+
+    # 引擎之间交替合并
+    merged: list[dict] = []
+    lists = [per_engine_lists[eid] for eid in selected]
+    max_len = max((len(lst) for lst in lists), default=0)
+    for i in range(max_len):
+        for lst in lists:
+            if i < len(lst):
+                merged.append(lst[i])
+
+    status = [
+        {
+            "id": eid,
+            "name": ENGINES[eid]["name"],
+            "ok": eid in ok_engines,
+            "count": len(per_engine_lists[eid]),
+            "error": "" if eid in ok_engines else errors.get(eid, ""),
+        }
+        for eid in selected
+    ]
+
+    def priority(result: dict) -> int:
+        text = f"{result.get('title', '')} {result.get('url', '')}".lower()
+        if any(k in text for k in ("magnet", "torrent", "ed2k", "种子", "磁力")):
+            return 0
+        if any(k in text for k in ("download", "下载", "镜像")):
+            return 1
+        return 2
+
+    candidates = [
+        r for r in merged if isinstance(r.get("url"), str) and r["url"].startswith(("http://", "https://"))
+    ]
+    candidates.sort(key=priority)  # 稳定排序：同优先级保持原顺序
+    sniff_urls: list[str] = []
+    for result in candidates:
+        if result["url"] not in sniff_urls:
+            sniff_urls.append(result["url"])
+        if len(sniff_urls) >= max(0, sniff_limit):
+            break
+
+    resources = sniff_result_pages(sniff_urls)
+
+    return {
+        "query": query,
+        "engines": status,
+        "results": merged,
+        "resources": resources,
+        "sniffedPages": len(sniff_urls),
+    }

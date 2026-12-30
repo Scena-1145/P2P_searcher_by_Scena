@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import html as html_lib
 import json
 import re
 import sys
@@ -92,9 +93,11 @@ def parse_magnet(href: str) -> dict | None:
     if not infohash:
         return None
 
-    # hex(40) 统一小写；base32(32) 保持原样
+    # 校验 infohash：40 位十六进制或 32 位 base32，其余（占位符示例等）直接跳过
     if re.fullmatch(r"[0-9a-fA-F]{40}", infohash):
         infohash = infohash.lower()
+    elif not re.fullmatch(r"[A-Za-z2-7]{32}", infohash):
+        return None
 
     dn = (params.get("dn") or [""])[0]
     return {"infohash": infohash, "name": dn.strip(), "magnet": href}
@@ -163,6 +166,24 @@ def extract_items(html: str, page_url: str) -> list[dict]:
                 "size": size,
                 "hash": ed2k_hash,
                 "link": match.group(0),
+                "source": page_url,
+            }
+        )
+
+    # 3) 很多页面把磁力链接当纯文本列在正文里（如 <li>磁力链接 magnet:?xt=...&amp;dn=...</li>）
+    #    先做 HTML 反转义，再全文扫一遍
+    unescaped = html_lib.unescape(html)
+    for match in re.finditer(r'magnet:\?[^\s"\'<>]+', unescaped, re.IGNORECASE):
+        parsed = parse_magnet(match.group(0))
+        if not parsed:
+            continue
+        add(
+            {
+                "kind": "magnet",
+                "name": parsed["name"] or parsed["infohash"],
+                "size": 0,
+                "hash": parsed["infohash"],
+                "link": parsed["magnet"],
                 "source": page_url,
             }
         )
@@ -266,6 +287,8 @@ SELFTEST_HTML = """
   <li><a href="/files/demo.torrent">demo.torrent 24 MB</a></li>
   <li><a href="#dl" onclick="return false;">Linux.Demo.mkv</a></li>
   <li style="display:none">ed2k://|file|Linux.Demo.mkv|734003200|0123456789ABCDEF0123456789ABCDEF|/</li>
+  <li>磁力链接 magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&amp;dn=Plain%20Text.iso</li>
+  <li>示例：magnet:?xt=urn:btih:&lt;40位十六进制&gt;&amp;dn=placeholder</li>
   <li><a href="https://example.com/about">About</a></li>
 </ul>
 """
@@ -275,7 +298,7 @@ def selftest() -> int:
     """离线自测：不访问网络，只验证嗅探、解析与去重逻辑。"""
     items = extract_items(SELFTEST_HTML, "https://example.com/list")
     kinds = [i["kind"] for i in items]
-    assert kinds == ["magnet", "magnet", "torrent", "ed2k"], f"类型不符: {kinds}"
+    assert kinds == ["magnet", "magnet", "torrent", "ed2k", "magnet"], f"类型不符: {kinds}"
 
     magnets = [i for i in items if i["kind"] == "magnet"]
     assert magnets[0]["hash"] == "abcdef0123456789abcdef0123456789abcdef01", "infohash 未转小写"
@@ -283,6 +306,8 @@ def selftest() -> int:
     assert magnets[0]["size"] == int(1.2 * 1024**3), f"1.2 GB 换算错误: {magnets[0]['size']}"
     assert magnets[1]["name"] == "Another File 700 MB", "无 dn 时应回退到链接文字"
     assert magnets[1]["size"] == 700 * 1024**2, f"700 MB 换算错误: {magnets[1]['size']}"
+    assert magnets[2]["hash"] == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "纯文本 magnet 未提取"
+    assert magnets[2]["name"] == "Plain Text.iso", f"纯文本 magnet 的 dn 解码错误: {magnets[2]['name']}"
 
     torrents = [i for i in items if i["kind"] == "torrent"]
     assert torrents[0]["link"] == "https://example.com/files/demo.torrent", "相对路径未解析为绝对地址"
@@ -297,7 +322,7 @@ def selftest() -> int:
     index = {"generated_at": "", "sources": [], "items": []}
     first = merge_index(index, items, "https://example.com/list")
     second = merge_index(index, items, "https://example.com/list")
-    assert first == 4 and second == 0, f"去重失败: first={first}, second={second}"
+    assert first == 5 and second == 0, f"去重失败: first={first}, second={second}"
 
     print("[OK] selftest passed")
     print(json.dumps(items, ensure_ascii=False, indent=2))
