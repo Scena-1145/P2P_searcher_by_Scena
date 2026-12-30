@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>P2P Searcher by Scena</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <h1>P2P Searcher <small>by Scena</small></h1>
+    <span id="status" class="badge">未连接</span>
+  </header>
+
+  <main>
+    <!-- 1. 建立连接 -->
+    <section class="card">
+      <h2>1. 建立连接（手动信令）</h2>
+      <p class="muted">
+        演示版没有信令服务器：把生成的文本复制给对方即可。同一台电脑开两个标签页也能用。
+      </p>
+      <div class="cols">
+        <div>
+          <h3>发起方 A</h3>
+          <button id="btn-create-offer">创建 Offer</button>
+          <textarea id="offer-out" rows="3" readonly placeholder="（点击上方按钮生成）"></textarea>
+          <button data-copy="offer-out">复制 Offer</button>
+
+          <textarea id="answer-in" rows="3" placeholder="把 B 的 Answer 粘贴到这里"></textarea>
+          <button id="btn-accept-answer">完成连接</button>
+        </div>
+        <div>
+          <h3>加入方 B</h3>
+          <textarea id="offer-in" rows="3" placeholder="把 A 的 Offer 粘贴到这里"></textarea>
+          <button id="btn-join">生成 Answer</button>
+          <textarea id="answer-out" rows="3" readonly placeholder="（点击上方按钮生成）"></textarea>
+          <button data-copy="answer-out">复制 Answer</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 共享文件 -->
+    <section class="card">
+      <h2>2. 共享我的文件</h2>
+      <input type="file" id="file-input" multiple />
+      <div id="local-files" class="list"></div>
+    </section>
+
+    <!-- 3. 搜索与下载 -->
+    <section class="card">
+      <h2>3. 搜索对方共享的文件</h2>
+      <input type="text" id="search" placeholder="输入文件名关键词…" />
+      <div id="results" class="list"></div>
+
+      <h3>已接收</h3>
+      <div id="received" class="list"></div>
+    </section>
+
+    <!-- 4. 日志 -->
+    <section class="card">
+      <h2>日志</h2>
+      <pre id="log"></pre>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
