@@ -176,6 +176,13 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         print(f"[{datetime.now().strftime('%H:%M:%S')}] {fmt % args}")
 
+    def end_headers(self) -> None:
+        """本地工具：所有响应都让浏览器回源校验，改了 css / js 刷新就能看到最新版。"""
+        sent = getattr(self, "_headers_buffer", [])
+        if not any(b"Cache-Control" in line for line in sent):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
     def _json(self, obj: dict, status: int = 200) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
