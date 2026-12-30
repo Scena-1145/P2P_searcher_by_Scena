@@ -3,9 +3,27 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#15181d" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" id="theme-color-meta" content="#ffffff" />
   <title>P2P Searcher by Scena</title>
+  <script>
+    // 主题：system（默认，跟随系统）/ light / dark
+    // 在首屏绘制前就把结果写到 <html data-theme>，避免刷新时闪一下
+    (function () {
+      var mode = "system";
+      try {
+        mode = localStorage.getItem("p2p-theme") || "system";
+      } catch (e) {}
+      if (mode !== "light" && mode !== "dark") mode = "system";
+      var dark =
+        mode === "dark" ||
+        (mode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      var root = document.documentElement;
+      root.setAttribute("data-theme-mode", mode);
+      root.setAttribute("data-theme", dark ? "dark" : "light");
+      var meta = document.getElementById("theme-color-meta");
+      if (meta) meta.setAttribute("content", dark ? "#15181d" : "#ffffff");
+    })();
+  </script>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -20,7 +38,22 @@
           <button id="nav-p2p" class="nav-btn active" type="button">P2P 搜索</button>
           <button id="nav-sniff" class="nav-btn" type="button">嗅探</button>
         </nav>
-        <div id="stats" class="stats">索引加载中…</div>
+        <div class="header-actions">
+          <div id="stats" class="stats">索引加载中…</div>
+          <button id="theme-toggle" class="theme-toggle" type="button" aria-label="切换主题" title="主题：跟随系统">
+            <svg class="icon icon-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="3" width="20" height="14" rx="2" />
+              <path d="M8 21h8M12 17v4" />
+            </svg>
+            <svg class="icon icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <svg class="icon icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
   </header>

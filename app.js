@@ -536,6 +536,66 @@ function syncHeaderScroll() {
 syncHeaderScroll();
 window.addEventListener("scroll", syncHeaderScroll, { passive: true });
 
+// ===== 主题切换：跟随系统 / 浅色 / 深色 =====
+const THEME_KEY = "p2p-theme";
+const DARK_MQ = window.matchMedia("(prefers-color-scheme: dark)");
+const THEME_LABEL = { system: "跟随系统", light: "浅色", dark: "深色" };
+
+function getThemeMode() {
+  try {
+    const mode = localStorage.getItem(THEME_KEY);
+    return mode === "light" || mode === "dark" ? mode : "system";
+  } catch {
+    return "system";
+  }
+}
+
+function resolveTheme(mode) {
+  if (mode === "light" || mode === "dark") return mode;
+  return DARK_MQ.matches ? "dark" : "light";
+}
+
+/** 点击顺序：跟随系统 → 与系统相反的主题 → 与系统相同的主题 → 跟随系统（每次点击都有变化） */
+function nextThemeMode(mode) {
+  const sys = DARK_MQ.matches ? "dark" : "light";
+  const other = sys === "dark" ? "light" : "dark";
+  if (mode === "system") return other;
+  if (mode === other) return sys;
+  return "system";
+}
+
+function applyTheme(mode) {
+  const resolved = resolveTheme(mode);
+  const root = document.documentElement;
+  root.setAttribute("data-theme-mode", mode);
+  root.setAttribute("data-theme", resolved);
+  const meta = $("theme-color-meta");
+  if (meta) meta.setAttribute("content", resolved === "dark" ? "#15181d" : "#ffffff");
+  const btn = $("theme-toggle");
+  if (btn) {
+    const next = nextThemeMode(mode);
+    btn.title = `主题：${THEME_LABEL[mode]}（点击切换为${THEME_LABEL[next]}）`;
+    btn.setAttribute("aria-label", btn.title);
+  }
+}
+
+$("theme-toggle").onclick = () => {
+  const next = nextThemeMode(getThemeMode());
+  try {
+    localStorage.setItem(THEME_KEY, next);
+  } catch {
+    /* 隐私模式等写不进去时忽略，仅本次生效 */
+  }
+  applyTheme(next);
+};
+
+// 跟随系统时：系统切换深浅色立刻跟上
+DARK_MQ.addEventListener("change", () => {
+  if (getThemeMode() === "system") applyTheme("system");
+});
+
+applyTheme(getThemeMode());
+
 // ===== 初始化 =====
 loadStats();
 doSearch(1);
