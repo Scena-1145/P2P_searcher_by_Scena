@@ -53,6 +53,25 @@ python server.py --port 9000
 
 > 搜索 / 抓取进行中，页面顶部会显示 Material 风格的线性加载进度条（indeterminate）。
 
+### 高级搜索设置（header 齿轮图标）
+
+顶栏右侧的齿轮按钮打开设置面板（类搜索引擎高级搜索，改完自动存到 `localStorage`，下一次搜索生效；有非默认项时齿轮会变成主色）：
+
+| 分组 | 设置 | 说明 |
+|---|---|---|
+| 搜索引擎 | Bing / 百度 / 360 搜索 | 勾选参与本次搜索的引擎（至少留一个）|
+| 抓取深度 | 每个引擎取回条数 | 1–20，越大越慢 |
+| | 嗅探结果页数 | 0–30，0 = 只搜不嗅探 |
+| 搜索方式 | 追加资源变体词 | 额外查「关键词 下载 / 磁力 / ed2k」|
+| | 多关键字逐个查询 | 关掉后整串查询词当成一个关键字 |
+| | 图片搜索 | Bing 图片 + 百度图片 |
+| | 网盘链接提取 | 从结果 URL / 标题 / 摘要里抓网盘链接与提取码 |
+| 限定范围 | 限定站点 | 拼成 `site:域名`，多个用逗号分隔 |
+| | 排除关键词 | 拼成 `-词`，多个用空格分隔 |
+| 结果展示 | 每次「显示更多」条数 | 20 / 50 / 100 / 200（默认 50）|
+
+底部「恢复默认」一键回到全部默认值。
+
 ### 嗅探页（手动抓取入库）
 
 1. 粘贴页面地址（每行一个），点「抓取并入库」
@@ -69,8 +88,8 @@ python crawler/crawler.py --selftest    # 离线自测，不访问网络
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/websearch?q=&engines=&limit=&sniff=` | 联网搜索：调用搜索引擎 + 嗅探结果页（`engines` 可选 `bing,baidu,so360`；`sniff` 为嗅探页数，默认 6）|
-| GET | `/api/websearch/stream?q=` | SSE 流式联网搜索：实时推送各引擎完成 / 每个嗅探页的进度（搜索页用的就是这个，实时显示在状态栏）|
+| GET | `/api/websearch?q=&engines=&limit=&sniff=&expand=&split=&images=&pan=&site=&exclude=` | 联网搜索：调用搜索引擎 + 嗅探结果页（`engines` 可选 `bing,baidu,so360`；`limit` 每引擎条数 1–20；`sniff` 嗅探页数 0–30；`expand/split/images/pan` 为 0/1 开关：变体查询 / 多关键字拆分 / 图片搜索 / 网盘提取；`site` 限定站点、`exclude` 排除词）|
+| GET | `/api/websearch/stream?q=` | SSE 流式联网搜索（同上参数）：实时推送各引擎完成 / 每个嗅探页的进度（搜索页用的就是这个，实时显示在状态栏）|
 | GET | `/api/engines` | 列出已接入的搜索引擎 |
 | GET | `/api/search?q=&type=&ext=&sort=&page=&pageSize=` | 模糊搜索本地索引（多关键字 AND；`type` 文件类型分类，`ext` 具体后缀（优先）；`sort`：`relevance` 默认 / `time` / `size` / `name`）|
 | GET | `/api/filetypes` | 文件类型分类表（分类 + 后缀列表，前端类型悬浮窗用）|

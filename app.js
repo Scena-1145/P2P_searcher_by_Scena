@@ -290,7 +290,7 @@ function webResetList(name) {
   const st = web.lists[name];
   st.items = [];
   st.keys = new Set();
-  st.shown = WEB_STEP;
+  st.shown = settings.step;
   st.rendered = 0;
   st.collapsed = false;
   const box = $(cfg.box);
@@ -471,7 +471,7 @@ for (const name of ["resources", "pages"]) {
     webSetCollapsed(name, !web.lists[name].collapsed);
   });
   $(cfg.more).addEventListener("click", () => {
-    web.lists[name].shown += WEB_STEP;
+    web.lists[name].shown += settings.step;
     webSync(name);
   });
 }
@@ -491,11 +491,23 @@ async function doWebSearch(q, seq) {
   webReset();
   web.streaming = true;
 
-  statusPushLine(`联网搜索「${q}」：并发查询 Bing / 百度 / 360 …`);
+  statusPushLine(`联网搜索「${q}」：并发查询 ${engineLabels()} …`);
   showProgress();
 
   try {
-    const res = await fetch(`/api/websearch/stream?q=${encodeURIComponent(q)}`, {
+    const params = new URLSearchParams({
+      q,
+      limit: String(settings.perEngine),
+      sniff: String(settings.sniffLimit),
+      expand: settings.expand ? "1" : "0",
+      split: settings.split ? "1" : "0",
+      images: settings.images ? "1" : "0",
+      pan: settings.pan ? "1" : "0",
+    });
+    if (settings.engines.length) params.set("engines", settings.engines.join(","));
+    if (settings.site.trim()) params.set("site", settings.site.trim());
+    if (settings.exclude.trim()) params.set("exclude", settings.exclude.trim());
+    const res = await fetch(`/api/websearch/stream?${params}`, {
       signal: controller.signal,
     });
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
@@ -511,7 +523,7 @@ async function doWebSearch(q, seq) {
         if (Array.isArray(evt.keywords) && evt.keywords.length > 1) {
           statusReplaceFirst(
             `联网搜索「${q}」（${evt.keywords.length} 个关键字：${evt.keywords.join(" / ")}）` +
-              `：逐个关键字查询 Bing / 百度 / 360 …`,
+              `：逐个关键字查询 ${engineLabels()} …`,
           );
         }
       } else if (evt.type === "keyword_start") {
@@ -633,6 +645,7 @@ async function doSearch(page = 1, skipWeb = false) {
   state.q = $("q").value.trim();
   state.sort = $("sort").value;
   const seq = ++state.seq;
+  closeSettingsPanel();
 
   // 联网搜索：有查询词时实时调用搜索引擎（浏览器对本地索引的搜索并行进行）
   if (state.q) {
@@ -1179,7 +1192,352 @@ function buildTypePicker() {
   setLabel();
 }
 
+// ===== 高级搜索设置（header 齿轮按钮 → 悬浮面板）=====
+const SETTINGS_KEY = "p2p-advanced";
+
+// 与后端 /api/engines 的 id 对应
+const ENGINE_LIST = [
+  { id: "bing", name: "Bing" },
+  { id: "baidu", name: "百度" },
+  { id: "so360", name: "360 搜索" },
+];
+
+const DEFAULT_SETTINGS = {
+  engines: ENGINE_LIST.map((e) => e.id), // 参与搜索的引擎
+  perEngine: 20, // 每个引擎每轮取回条数 1–20
+  sniffLimit: 15, // 嗅探的结果页数量 0–30
+  expand: true, // 追加「下载 / 磁力 / ed2k」变体查询
+  split: true, // 多关键字逐个查询
+  images: true, // 图片搜索
+  pan: true, // 从结果摘要里提取网盘链接
+  site: "", // 限定站点（site:）
+  exclude: "", // 排除关键词（-词）
+  step: 50, // 每次「显示更多」追加的条数
+};
+
+const settings = {
+  ...DEFAULT_SETTINGS,
+  engines: [...DEFAULT_SETTINGS.engines],
+};
+
+// 由 buildSettingsPanel 赋值；开始搜索时用它把面板收起来
+let closeSettingsPanel = () => {};
+
+function clampNum(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function loadSettings() {
+  let raw = null;
+  try {
+    raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
+  } catch {
+    raw = null;
+  }
+  if (!raw || typeof raw !== "object") return;
+  const ids = ENGINE_LIST.map((e) => e.id);
+  if (Array.isArray(raw.engines)) {
+    const list = [...new Set(raw.engines.filter((id) => typeof id === "string" && ids.includes(id)))];
+    if (list.length) settings.engines = list;
+  }
+  settings.perEngine = clampNum(raw.perEngine, 1, 20, DEFAULT_SETTINGS.perEngine);
+  settings.sniffLimit = clampNum(raw.sniffLimit, 0, 30, DEFAULT_SETTINGS.sniffLimit);
+  settings.step = clampNum(raw.step, 10, 200, DEFAULT_SETTINGS.step);
+  for (const key of ["expand", "split", "images", "pan"]) {
+    if (typeof raw[key] === "boolean") settings[key] = raw[key];
+  }
+  if (typeof raw.site === "string") settings.site = raw.site.slice(0, 120);
+  if (typeof raw.exclude === "string") settings.exclude = raw.exclude.slice(0, 120);
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // 隐私模式下 localStorage 不可用，忽略
+  }
+}
+
+function isDefaultSettings() {
+  const a = JSON.stringify({ ...settings, engines: [...settings.engines].sort() });
+  const b = JSON.stringify({ ...DEFAULT_SETTINGS, engines: [...DEFAULT_SETTINGS.engines].sort() });
+  return a === b;
+}
+
+function engineName(id) {
+  const hit = ENGINE_LIST.find((e) => e.id === id);
+  return hit ? hit.name : id;
+}
+
+/** 状态行里显示「正在查询哪些引擎」 */
+function engineLabels() {
+  const names = settings.engines.map(engineName);
+  return names.length ? names.join(" / ") : "全部引擎";
+}
+
+function buildSettingsPanel() {
+  const host = $("adv-settings");
+  if (!host) return;
+  host.innerHTML = "";
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "btn-settings";
+  btn.className = "icon-btn";
+  btn.setAttribute("aria-haspopup", "dialog");
+  btn.setAttribute("aria-expanded", "false");
+  btn.setAttribute("aria-label", "高级搜索设置");
+  btn.title = "高级搜索设置";
+  btn.appendChild(
+    makeIcon(
+      "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z|M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+      "icon-gear",
+    ),
+  );
+  host.appendChild(btn);
+
+  const panel = document.createElement("div");
+  panel.className = "settings-panel";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", "高级搜索设置");
+  host.appendChild(panel);
+
+  function syncBtn() {
+    btn.classList.toggle("modified", !isDefaultSettings());
+    btn.title = isDefaultSettings() ? "高级搜索设置" : "高级搜索设置（已修改）";
+  }
+
+  function onChanged() {
+    saveSettings();
+    syncBtn();
+  }
+
+  function section(title) {
+    const sec = document.createElement("section");
+    sec.className = "set-section";
+    const h = document.createElement("div");
+    h.className = "set-title";
+    h.textContent = title;
+    sec.appendChild(h);
+    return sec;
+  }
+
+  function chip(text, active) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `type-chip${active ? " active" : ""}`;
+    b.textContent = text;
+    b.setAttribute("aria-pressed", active ? "true" : "false");
+    return b;
+  }
+
+  function switchRow(label, key) {
+    const wrap = document.createElement("label");
+    wrap.className = "set-switch";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = !!settings[key];
+    const track = document.createElement("span");
+    track.className = "set-track";
+    const text = document.createElement("span");
+    text.textContent = label;
+    input.addEventListener("change", () => {
+      settings[key] = input.checked;
+      onChanged();
+    });
+    wrap.append(input, track, text);
+    return wrap;
+  }
+
+  function numberRow(label, hint, key, min, max) {
+    const row = document.createElement("label");
+    row.className = "set-row";
+    const text = document.createElement("span");
+    text.className = "set-row-label";
+    text.textContent = label;
+    const small = document.createElement("small");
+    small.textContent = hint;
+    text.appendChild(small);
+    const input = document.createElement("input");
+    input.type = "number";
+    input.className = "set-number";
+    input.min = String(min);
+    input.max = String(max);
+    input.value = String(settings[key]);
+    input.addEventListener("change", () => {
+      settings[key] = clampNum(input.value, min, max, DEFAULT_SETTINGS[key]);
+      input.value = String(settings[key]);
+      onChanged();
+    });
+    row.append(text, input);
+    return row;
+  }
+
+  function textField(placeholder, key) {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "set-text";
+    input.placeholder = placeholder;
+    input.autocomplete = "off";
+    input.value = settings[key] || "";
+    input.addEventListener("input", () => {
+      settings[key] = input.value.slice(0, 120);
+      onChanged();
+    });
+    return input;
+  }
+
+  function render() {
+    panel.innerHTML = "";
+
+    const head = document.createElement("div");
+    head.className = "set-head";
+    const title = document.createElement("h2");
+    title.textContent = "高级搜索设置";
+    const done = document.createElement("button");
+    done.type = "button";
+    done.className = "set-done";
+    done.textContent = "完成";
+    done.addEventListener("click", () => close(true));
+    head.append(title, done);
+    panel.appendChild(head);
+
+    // 1) 搜索引擎
+    const engineSec = section("搜索引擎");
+    const engineChips = document.createElement("div");
+    engineChips.className = "type-chips";
+    for (const eng of ENGINE_LIST) {
+      const active = settings.engines.includes(eng.id);
+      const b = chip(eng.name, active);
+      b.addEventListener("click", () => {
+        const next = active
+          ? settings.engines.filter((id) => id !== eng.id)
+          : [...settings.engines, eng.id];
+        if (next.length === 0) return; // 至少保留一个引擎
+        settings.engines = next;
+        onChanged();
+        render();
+      });
+      engineChips.appendChild(b);
+    }
+    engineSec.appendChild(engineChips);
+    panel.appendChild(engineSec);
+
+    // 2) 抓取深度
+    const depthSec = section("抓取深度");
+    depthSec.appendChild(numberRow("每个引擎取回条数", "1–20，越大越慢", "perEngine", 1, 20));
+    depthSec.appendChild(numberRow("嗅探结果页数", "0–30，0 = 只搜不嗅探", "sniffLimit", 0, 30));
+    panel.appendChild(depthSec);
+
+    // 3) 搜索方式
+    const modeSec = section("搜索方式");
+    modeSec.appendChild(switchRow("追加资源变体词（下载 / 磁力 / ed2k）", "expand"));
+    modeSec.appendChild(switchRow("多关键字逐个查询（_ 空格 逗号 分隔）", "split"));
+    modeSec.appendChild(switchRow("图片搜索", "images"));
+    modeSec.appendChild(switchRow("从结果里提取网盘链接", "pan"));
+    panel.appendChild(modeSec);
+
+    // 4) 限定范围
+    const scopeSec = section("限定范围");
+    scopeSec.appendChild(textField("限定站点，如 pan.baidu.com，多个用逗号分隔", "site"));
+    scopeSec.appendChild(textField("排除关键词，多个用空格分隔", "exclude"));
+    panel.appendChild(scopeSec);
+
+    // 5) 结果展示
+    const viewSec = section("结果展示");
+    const stepChips = document.createElement("div");
+    stepChips.className = "type-chips";
+    for (const n of [20, 50, 100, 200]) {
+      const b = chip(`每次 ${n} 条`, settings.step === n);
+      b.addEventListener("click", () => {
+        settings.step = n;
+        onChanged();
+        render();
+      });
+      stepChips.appendChild(b);
+    }
+    viewSec.appendChild(stepChips);
+    panel.appendChild(viewSec);
+
+    // 底部
+    const foot = document.createElement("div");
+    foot.className = "set-foot";
+    const hint = document.createElement("span");
+    hint.className = "set-hint";
+    hint.textContent = "改动自动保存，下一次搜索生效";
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "set-reset";
+    reset.textContent = "恢复默认";
+    reset.addEventListener("click", () => {
+      Object.assign(settings, { ...DEFAULT_SETTINGS, engines: [...DEFAULT_SETTINGS.engines] });
+      onChanged();
+      render();
+    });
+    foot.append(hint, reset);
+    panel.appendChild(foot);
+  }
+
+  function isOpen() {
+    return panel.classList.contains("open");
+  }
+
+  // 窄屏时往右挪一点，避免面板撞到视口左边缘（offsetWidth 不受入场缩放影响）
+  function align() {
+    panel.style.right = "";
+    const left = host.getBoundingClientRect().right - panel.offsetWidth;
+    if (left < 8) panel.style.right = `${left - 8}px`; // right 为负数 = 面板整体右移
+  }
+
+  function open() {
+    if (isOpen()) return;
+    render();
+    host.classList.add("open");
+    panel.classList.add("open");
+    btn.setAttribute("aria-expanded", "true");
+    align();
+    const first = panel.querySelector("button, input");
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  function close(returnFocus) {
+    if (!isOpen()) return;
+    host.classList.remove("open");
+    panel.classList.remove("open");
+    panel.style.right = "";
+    btn.setAttribute("aria-expanded", "false");
+    if (returnFocus) btn.focus();
+  }
+
+  btn.addEventListener("click", () => {
+    if (isOpen()) close();
+    else open();
+  });
+  // Esc 在面板内、面板外都能关掉
+  document.addEventListener("keydown", (e) => {
+    if (isOpen() && e.key === "Escape") {
+      e.preventDefault();
+      close(true);
+    }
+  });
+  // 点外面收起（面板内部滚动不算）；改窗口尺寸只重新对齐，不关闭
+  document.addEventListener("pointerdown", (e) => {
+    if (isOpen() && !host.contains(e.target)) close();
+  });
+  window.addEventListener("resize", () => {
+    if (isOpen()) align();
+  });
+
+  closeSettingsPanel = () => close();
+  syncBtn();
+  render();
+}
+
 // ===== 初始化 =====
+loadSettings();
+buildSettingsPanel();
 loadFileTypes();
 enhanceSelect($("sort"));
 doSearch(1);

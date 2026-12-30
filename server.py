@@ -176,6 +176,42 @@ def stats() -> dict:
     }
 
 
+# ===== 高级搜索参数（对应前端的设置面板）=====
+def _flag(qs: dict, name: str, default: bool = True) -> bool:
+    """读一个布尔开关：没传就用默认值，传 0/false/off/no 算关。"""
+    raw = (qs.get(name) or [""])[0].strip().lower()
+    if not raw:
+        return default
+    return raw not in ("0", "false", "off", "no")
+
+
+def websearch_options(qs: dict) -> dict:
+    """从查询串里取联网搜索的选项：引擎、条数、嗅探页数、开关、限定站点、排除词。"""
+    raw_engines = (qs.get("engines") or [""])[0].strip()
+    engine_ids = [e.strip() for e in raw_engines.split(",") if e.strip()] or None
+    try:
+        per_engine = int((qs.get("limit") or ["20"])[0])
+        sniff_limit = int((qs.get("sniff") or ["15"])[0])
+    except ValueError:
+        per_engine, sniff_limit = 20, 15
+    return {
+        "engine_ids": engine_ids,
+        "per_engine": max(1, min(per_engine, 20)),
+        "sniff_limit": max(0, min(sniff_limit, 30)),
+        "expand": _flag(qs, "expand", True),
+        "split": _flag(qs, "split", True),
+        "with_images": _flag(qs, "images", True),
+        "with_pan": _flag(qs, "pan", True),
+        "site": (qs.get("site") or [""])[0].strip()[:120],
+        "exclude": (qs.get("exclude") or [""])[0].strip()[:120],
+    }
+
+
+def websearch_keywords(query: str, split: bool) -> list[str]:
+    """关掉「多关键字逐个查」时，把整串查询词当一个关键字。"""
+    return engines.split_keywords(query) if split else [query]
+
+
 # ===== HTTP 服务 =====
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
@@ -235,20 +271,9 @@ class Handler(SimpleHTTPRequestHandler):
             if not q:
                 return self._json({"error": "缺少 q 参数"}, 400)
 
-            raw_engines = (qs.get("engines") or [""])[0].strip()
-            engine_ids = [e.strip() for e in raw_engines.split(",") if e.strip()] or None
-            try:
-                per_engine = int((qs.get("limit") or ["20"])[0])
-                sniff_limit = int((qs.get("sniff") or ["15"])[0])
-            except ValueError:
-                per_engine, sniff_limit = 20, 15
-
-            result = engines.multi_web_search(
-                engines.split_keywords(q),
-                engine_ids=engine_ids,
-                per_engine=max(1, min(per_engine, 20)),
-                sniff_limit=max(0, min(sniff_limit, 30)),
-            )
+            opts = websearch_options(qs)
+            split = opts.pop("split")
+            result = engines.multi_web_search(websearch_keywords(q, split), **opts)
             result["query"] = q
             return self._json(result)
 
@@ -264,13 +289,8 @@ class Handler(SimpleHTTPRequestHandler):
         if not q:
             return self._json({"error": "缺少 q 参数"}, 400)
 
-        raw_engines = (qs.get("engines") or [""])[0].strip()
-        engine_ids = [e.strip() for e in raw_engines.split(",") if e.strip()] or None
-        try:
-            per_engine = int((qs.get("limit") or ["20"])[0])
-            sniff_limit = int((qs.get("sniff") or ["15"])[0])
-        except ValueError:
-            per_engine, sniff_limit = 20, 15
+        opts = websearch_options(qs)
+        split = opts.pop("split")
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -288,15 +308,9 @@ class Handler(SimpleHTTPRequestHandler):
                 pass
 
         try:
-            keywords = engines.split_keywords(q)
+            keywords = websearch_keywords(q, split)
             emit({"type": "start", "query": q, "keywords": keywords})
-            result = engines.multi_web_search(
-                keywords,
-                engine_ids=engine_ids,
-                per_engine=max(1, min(per_engine, 20)),
-                sniff_limit=max(0, min(sniff_limit, 30)),
-                on_event=emit,
-            )
+            result = engines.multi_web_search(keywords, on_event=emit, **opts)
             result["query"] = q
             emit({"type": "done", **result})
         except Exception as exc:  # noqa: BLE001

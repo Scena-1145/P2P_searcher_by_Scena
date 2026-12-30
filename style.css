@@ -1509,3 +1509,278 @@ body::-webkit-scrollbar {
   border-color: transparent;
   color: var(--md-on-primary);
 }
+
+/* ===== 14. 高级搜索设置（header 齿轮按钮 + 悬浮面板）===== */
+.settings-host {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+/* 与主题按钮同款 icon button */
+.icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--md-shape-full);
+  background: transparent;
+  color: var(--md-on-surface-variant);
+  --sweep-cover: color-mix(in oklab, var(--md-on-surface) 10%, transparent);
+  transition: color 0.2s linear, transform 0.12s ease;
+}
+
+.icon-btn:active {
+  transform: scale(0.9);
+}
+
+.icon-btn svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  position: relative;
+  z-index: 1;
+}
+
+/* 存在非默认设置时：齿轮变主色，提示「你改过设置」 */
+.icon-btn.modified {
+  color: var(--md-primary);
+}
+
+.settings-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  display: none;
+  flex-direction: column;
+  gap: 14px;
+  width: min(22rem, calc(100vw - 24px));
+  max-height: min(88vh, 44rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  border-radius: var(--md-shape-l);
+  background: var(--md-surface-container-high);
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.16),
+    0 6px 20px rgb(0 0 0 / 0.14);
+  opacity: 0;
+  transform: translateY(-6px) scale(0.98);
+  transform-origin: top right;
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
+}
+
+.settings-panel.open {
+  display: flex;
+  opacity: 1;
+  transform: none;
+}
+
+@starting-style {
+  .settings-panel.open {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+.set-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.set-head h2 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--md-on-surface);
+}
+
+.set-done {
+  flex: none;
+  height: 2rem;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--md-shape-full);
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  --sweep-cover: color-mix(in oklab, var(--md-primary) 82%, #000000);
+}
+
+.set-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.set-title {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--md-on-surface-variant);
+}
+
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.set-row-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.8125rem;
+  color: var(--md-on-surface);
+}
+
+.set-row-label small {
+  font-size: 0.6875rem;
+  color: var(--md-on-surface-variant);
+}
+
+.set-number {
+  flex: none;
+  width: 4.5rem;
+  height: 2rem;
+  padding: 0 8px;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-s);
+  background: var(--md-surface-container-lowest);
+  color: var(--md-on-surface);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  text-align: center;
+}
+
+.set-text {
+  width: 100%;
+  height: 2.25rem;
+  padding: 0 12px;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-s);
+  background: var(--md-surface-container-lowest);
+  color: var(--md-on-surface);
+  font-family: inherit;
+  font-size: 0.8125rem;
+}
+
+.set-text::placeholder {
+  color: var(--md-on-surface-variant);
+}
+
+/* 开关（M3 switch）：隐藏原生 checkbox，用轨道 + 滑块 */
+.set-switch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8125rem;
+  color: var(--md-on-surface);
+  cursor: pointer;
+  user-select: none;
+}
+
+.set-switch input {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+
+.set-track {
+  position: relative;
+  flex: none;
+  width: 2.25rem;
+  height: 1.25rem;
+  border: 2px solid var(--md-outline);
+  border-radius: var(--md-shape-full);
+  background: var(--md-surface-container-highest);
+  transition:
+    background-color 0.18s linear,
+    border-color 0.18s linear;
+}
+
+.set-track::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 50%;
+  background: var(--md-outline);
+  transform: translateY(-50%);
+  transition:
+    transform 0.18s cubic-bezier(0.2, 0, 0, 1),
+    width 0.18s ease,
+    height 0.18s ease,
+    background-color 0.18s linear;
+}
+
+.set-switch input:checked + .set-track {
+  background: var(--md-primary);
+  border-color: var(--md-primary);
+}
+
+.set-switch input:checked + .set-track::after {
+  width: 0.75rem;
+  height: 0.75rem;
+  background: var(--md-on-primary);
+  transform: translateX(0.875rem) translateY(-50%);
+}
+
+.set-switch input:focus-visible + .set-track {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+
+.set-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--md-outline-variant);
+}
+
+.set-hint {
+  font-size: 0.6875rem;
+  line-height: 1.35;
+  color: var(--md-on-surface-variant);
+}
+
+.set-reset {
+  flex: none;
+  height: 2rem;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--md-shape-full);
+  background: transparent;
+  color: var(--md-primary);
+  font-family: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+  --sweep-cover: color-mix(in oklab, var(--md-primary) 12%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-panel,
+  .set-track,
+  .set-track::after {
+    transition: none;
+  }
+}

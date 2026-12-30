@@ -435,6 +435,20 @@ def sniff_result_pages(
     return items
 
 
+def _apply_query_filters(term: str, site: str = "", exclude: str = "") -> str:
+    """高级搜索：把「限定站点 site:」和「排除词 -词」拼到查询词后面。"""
+    out = (term or "").strip()
+    for host in re.split(r"[\s,，]+", site or ""):
+        host = host.strip().replace(" ", "")
+        if host:
+            out = f"{out} site:{host}"
+    for word in re.split(r"[\s,，]+", exclude or ""):
+        word = word.strip()
+        if word:
+            out = f"{out} -{word}"
+    return out
+
+
 def web_search(
     query: str,
     engine_ids: list[str] | None = None,
@@ -442,11 +456,17 @@ def web_search(
     sniff_limit: int = 15,
     expand: bool = True,
     on_event: Callable[[dict], None] | None = None,
+    with_images: bool = True,
+    with_pan: bool = True,
+    site: str = "",
+    exclude: str = "",
 ) -> dict:
     """联网搜索：并发调用多个搜索引擎（含资源词扩展查询）+ 对最可能的 N 个结果页做资源嗅探。
 
     expand=True 时除了原始关键词，还会自动加搜「关键词 magnet」「关键词 ed2k」——
     更容易命中带资源链接的页面（经典资源嗅探器的做法）。
+    with_images / with_pan 控制是否做图片搜索 / 从结果摘要里提取网盘链接；
+    site / exclude 是高级搜索里的「限定站点」与「排除关键词」。
 
     on_event 回调用于实时进度推送，事件类型：
       results     {engine, name, items}      每个（引擎×查询变体）回来就推一批，供前端边搜边显示
@@ -465,10 +485,14 @@ def web_search(
                 pass
 
     selected = [e for e in (engine_ids or list(ENGINES)) if e in ENGINES] or list(ENGINES)
-    variants = [query]
+    variants = [_apply_query_filters(query, site, exclude)]
     if expand:
         # 中文关键字加「下载 / 磁力」比只加 magnet / ed2k 更容易命中资源页
-        variants += [f"{query} 下载", f"{query} 磁力", f"{query} ed2k"]
+        variants += [
+            _apply_query_filters(f"{query} 下载", site, exclude),
+            _apply_query_filters(f"{query} 磁力", site, exclude),
+            _apply_query_filters(f"{query} ed2k", site, exclude),
+        ]
 
     def run_task(eid: str, term: str) -> list[dict]:
         fn: Callable[[str, int], list[dict]] = ENGINES[eid]["search"]
@@ -486,7 +510,7 @@ def web_search(
             for vi in range(len(variants)):
                 futures[pool.submit(run_task, eid, variants[vi])] = (eid, vi)
         # 图片搜索同时并发（图片像搜索引擎一样多），结果作为资源流式推给前端
-        image_future = pool.submit(search_images, query)
+        image_future = pool.submit(search_images, query) if with_images else None
         for future in as_completed(futures):
             eid, vi = futures[future]
             try:
@@ -522,10 +546,11 @@ def web_search(
 
     # 图片结果（失败/超时就当没有，不影响文字搜索）
     images: list[dict] = []
-    try:
-        images = image_future.result() or []
-    except Exception:  # noqa: BLE001
-        images = []
+    if image_future is not None:
+        try:
+            images = image_future.result() or []
+        except Exception:  # noqa: BLE001
+            images = []
     if images:
         emit({"type": "images", "count": len(images), "items": images})
 
@@ -572,13 +597,14 @@ def web_search(
     # 搜索结果本身的 URL / 标题 / 摘要里也可能直接带着网盘链接（贴吧、论坛、抄文站…）
     pan_items: list[dict] = []
     seen_pan: set[str] = set()
-    for result in merged:
-        blob = " ".join(str(result.get(key) or "") for key in ("url", "title", "snippet"))
-        for item in crawler.parse_pan_links(blob, result.get("url") or ""):
-            link = item.get("link") or ""
-            if link and link not in seen_pan:
-                seen_pan.add(link)
-                pan_items.append(item)
+    if with_pan:
+        for result in merged:
+            blob = " ".join(str(result.get(key) or "") for key in ("url", "title", "snippet"))
+            for item in crawler.parse_pan_links(blob, result.get("url") or ""):
+                link = item.get("link") or ""
+                if link and link not in seen_pan:
+                    seen_pan.add(link)
+                    pan_items.append(item)
     if pan_items:
         emit({"type": "pan", "count": len(pan_items), "items": pan_items})
 
@@ -681,6 +707,10 @@ def multi_web_search(
     sniff_limit: int = 15,
     expand: bool = True,
     on_event: Callable[[dict], None] | None = None,
+    with_images: bool = True,
+    with_pan: bool = True,
+    site: str = "",
+    exclude: str = "",
 ) -> dict:
     """多关键字联网搜索：逐个关键字单独查询（每个关键字内部仍是 引擎 × 变体 全并发），
     再把各关键字的网页结果、嗅探到的资源合并去重。
@@ -702,6 +732,10 @@ def multi_web_search(
             sniff_limit=sniff_limit,
             expand=expand,
             on_event=on_event,
+            with_images=with_images,
+            with_pan=with_pan,
+            site=site,
+            exclude=exclude,
         )
         result["keywords"] = keywords
         return result
@@ -734,6 +768,10 @@ def multi_web_search(
             sniff_limit=sniff_limit,
             expand=expand,
             on_event=on_event,
+            with_images=with_images,
+            with_pan=with_pan,
+            site=site,
+            exclude=exclude,
         )
 
         for status in result.get("engines", []):
