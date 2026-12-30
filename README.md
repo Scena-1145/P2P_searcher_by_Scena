@@ -6,7 +6,7 @@
 - **前端**：原生 HTML + CSS + JavaScript（零依赖、无构建）
 - **后端 & 爬虫**：Python（仅标准库，无需 pip 安装）
 - **已接入搜索引擎**：Bing（cn.bing.com）、百度、360 搜索
-- **界面**：Header 仿泉美官网（贴顶，滚过 60px 收成居中的玻璃胶囊）；配色令牌取自泉美 `@repo/ui` Carbon Frost，**深浅色自动跟随系统**（`prefers-color-scheme`）
+- **界面**：Header 仿泉美官网（贴顶，滚过 60px 收成居中的玻璃胶囊）；配色令牌取自泉美 `@repo/ui` Carbon Frost，**深浅色自动跟随系统**（可手动切，按钮在 Header 右侧）；**主色（按钮 / 激活导航 / 链接 / 进度条）跟随 Windows 系统强调色**（CSS `AccentColor`），不支持的浏览器回退到泉美品牌蓝
 
 ## 目录结构
 
