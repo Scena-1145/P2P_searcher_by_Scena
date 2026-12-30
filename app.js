@@ -92,6 +92,7 @@ async function loadStats() {
     if (kinds) parts.push(kinds);
     if (s.generatedAt) parts.push(`更新于 ${formatTime(s.generatedAt)}`);
     $("stats").textContent = parts.join(" · ");
+    $("stats").title = parts.join(" · ");
   } catch {
     $("stats").textContent = "服务不可用（请先运行 python server.py）";
   }
@@ -526,6 +527,14 @@ $("q").addEventListener("keydown", (e) => {
 $("kind").onchange = () => doSearch(1, true);
 $("sort").onchange = () => doSearch(1, true);
 $("btn-crawl").onclick = doCrawl;
+
+// ===== Header：滚过 60px 后收成居中胶囊（泉美官网同款）=====
+const siteHeader = $("site-header");
+function syncHeaderScroll() {
+  siteHeader.classList.toggle("scrolled", window.scrollY > 60);
+}
+syncHeaderScroll();
+window.addEventListener("scroll", syncHeaderScroll, { passive: true });
 
 // ===== 初始化 =====
 loadStats();

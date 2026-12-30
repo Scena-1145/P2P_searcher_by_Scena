@@ -1,34 +1,180 @@
+/* ============================================================
+ * P2P Searcher by Scena —— 样式
+ * 配色令牌取自泉美官网（@repo/ui Carbon Frost），深浅色跟随系统
+ * ============================================================ */
+
+:root {
+  /* 让浏览器原生控件 / 滚动条也跟着深浅色走 */
+  color-scheme: light dark;
+
+  /* ---- Carbon Frost 令牌（浅色）---- */
+  --cf-bg: oklch(1 0 0); /* #FFFFFF */
+  --cf-fg: oklch(0.15 0.01 260); /* #1A1A1A */
+  --cf-muted: oklch(0.97 0.003 260); /* #F7F8FA */
+  --cf-muted-fg: oklch(0.45 0.02 260); /* #666666 */
+  --cf-border: oklch(0.91 0.005 260); /* #E5E7EB */
+  --cf-card: oklch(1 0 0);
+  --cf-surface-hover: oklch(0.94 0.005 260);
+  --cf-primary: oklch(0.62 0.13 245); /* #4A9FD8 品牌蓝 */
+  --cf-primary-hover: oklch(0.56 0.13 245);
+  --cf-primary-subtle: oklch(0.95 0.015 245);
+  --cf-primary-fg: oklch(0.98 0 0);
+  --cf-success: oklch(0.65 0.2 150);
+  --cf-success-subtle: oklch(0.97 0.03 145);
+  --cf-destructive: oklch(0.55 0.25 30);
+  --cf-draft: oklch(0.55 0.25 280);
+  --cf-draft-subtle: oklch(0.95 0.04 290);
+
+  /* ---- 页面语义令牌（浅色）---- */
+  --app-bg: var(--cf-bg);
+  --app-fg: var(--cf-fg);
+  --app-fg-soft: var(--cf-muted-fg);
+  --app-fg-muted: oklch(0.59 0 0);
+  --app-card-bg: var(--cf-card);
+  --app-card-border: var(--cf-border);
+  --app-panel-bg: var(--cf-muted);
+  --app-input-bg: var(--cf-bg);
+  --app-input-border: var(--cf-border);
+  --app-hover-bg: var(--cf-surface-hover);
+  --app-accent: var(--cf-primary);
+  --app-accent-hover: var(--cf-primary-hover);
+  --app-accent-fg: var(--cf-primary-fg);
+  --app-link: oklch(0.52 0.14 250);
+  --app-err: var(--cf-destructive);
+  --app-hl-bg: oklch(0.94 0.11 95);
+  --app-hl-fg: oklch(0.35 0.08 70);
+  --app-badge-magnet-bg: var(--cf-primary-subtle);
+  --app-badge-magnet-fg: oklch(0.45 0.13 250);
+  --app-badge-magnet-border: color-mix(in oklab, var(--cf-primary) 35%, transparent);
+  --app-badge-torrent-bg: var(--cf-success-subtle);
+  --app-badge-torrent-fg: oklch(0.45 0.14 152);
+  --app-badge-torrent-border: color-mix(in oklab, var(--cf-success) 40%, transparent);
+  --app-badge-ed2k-bg: var(--cf-draft-subtle);
+  --app-badge-ed2k-fg: oklch(0.45 0.2 285);
+  --app-badge-ed2k-border: color-mix(in oklab, var(--cf-draft) 35%, transparent);
+  --app-progress-track: var(--cf-surface-hover);
+  --app-progress-bar: var(--cf-primary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* ---- Carbon Frost 令牌（暗色，对应泉美 .dark）---- */
+    --cf-bg: oklch(0.12 0.01 260);
+    --cf-fg: oklch(0.92 0.005 260);
+    --cf-muted: oklch(0.14 0.01 260);
+    --cf-muted-fg: oklch(0.65 0.02 260);
+    --cf-border: oklch(0.27 0.01 260);
+    --cf-card: oklch(0.18 0.01 260);
+    --cf-surface-hover: oklch(0.24 0.01 260);
+    --cf-primary: oklch(0.72 0.12 250);
+    --cf-primary-hover: oklch(0.66 0.12 250);
+    --cf-primary-subtle: oklch(0.18 0.02 245);
+    --cf-primary-fg: oklch(0.12 0.01 260);
+    --cf-success: oklch(0.72 0.18 155);
+    --cf-success-subtle: oklch(0.15 0.02 145);
+    --cf-destructive: oklch(0.7 0.2 25);
+    --cf-draft: oklch(0.68 0.22 285);
+    --cf-draft-subtle: oklch(0.15 0.03 290);
+
+    /* ---- 页面语义令牌（暗色）---- */
+    --app-fg-muted: oklch(0.6 0.02 260);
+    --app-link: oklch(0.78 0.1 250);
+    --app-hl-bg: oklch(0.45 0.1 80);
+    --app-hl-fg: oklch(0.95 0.06 95);
+    --app-badge-magnet-fg: oklch(0.78 0.1 250);
+    --app-badge-torrent-fg: oklch(0.8 0.15 155);
+    --app-badge-ed2k-fg: oklch(0.8 0.16 285);
+  }
+}
+
 * {
   box-sizing: border-box;
 }
 
 body {
   margin: 0;
-  font-family: "Segoe UI", system-ui, -apple-system, "Microsoft YaHei", sans-serif;
-  background: #0f141b;
-  color: #e6edf3;
+  font-family: "Inter", "Noto Sans SC", "Segoe UI", system-ui, -apple-system, "Microsoft YaHei", sans-serif;
+  background: var(--app-bg);
+  color: var(--app-fg);
   line-height: 1.5;
+  transition: background-color 0.3s ease, color 0.3s ease;
 }
 
-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 12px 22px;
-  border-bottom: 1px solid #243041;
-  background: #121a24;
+/* ===== Header：泉美官网同款（贴顶，滚过 60px 收成居中的玻璃胶囊）===== */
+.site-header {
   position: sticky;
   top: 0;
-  z-index: 10;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  transition: all 0.3s ease;
+}
+
+.site-header-inner {
+  width: 100%;
+  max-width: 100%;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: color-mix(in oklab, var(--cf-bg) 60%, transparent);
+  transition: all 0.3s ease;
+}
+
+.site-header.scrolled {
+  padding: 12px 16px 0;
+}
+
+.site-header.scrolled .site-header-inner {
+  max-width: 56rem;
+  border-radius: 28px;
+  border-color: color-mix(in srgb, #ffffff 20%, transparent);
+  box-shadow:
+    0 10px 15px -3px rgb(0 0 0 / 0.1),
+    0 4px 6px -4px rgb(0 0 0 / 0.1);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+}
+
+.site-header-bar {
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  height: 4rem;
+  transition: all 0.3s ease;
+}
+
+.site-header.scrolled .site-header-bar {
+  height: 3.5rem;
+}
+
+@media (min-width: 640px) {
+  .site-header-bar {
+    padding: 0 24px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .site-header-bar {
+    padding: 0 32px;
+  }
 }
 
 .brand {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
+  flex: none;
   min-width: 0;
+  color: var(--cf-fg);
+  text-decoration: none;
+  transition: all 0.2s linear;
+}
+
+.brand:hover {
+  opacity: 0.8;
+}
+
+.brand:active {
+  transform: scale(0.95);
 }
 
 h1 {
@@ -38,13 +184,13 @@ h1 {
 }
 
 h1 small {
-  color: #8b98a9;
+  color: var(--cf-muted-fg);
   font-weight: normal;
   font-size: 13px;
 }
 
 .sub {
-  color: #8b98a9;
+  color: var(--app-fg-muted);
   font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
@@ -52,9 +198,23 @@ h1 small {
 }
 
 .stats {
-  font-size: 12px;
-  color: #9fb0c3;
+  flex: none;
+  max-width: 46vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 12px;
+  color: var(--cf-muted-fg);
+}
+
+@media (max-width: 640px) {
+  .brand small {
+    display: none;
+  }
+
+  .stats {
+    max-width: 34vw;
+  }
 }
 
 main {
@@ -77,49 +237,52 @@ main {
   flex: 1;
   min-width: 220px;
   padding: 10px 12px;
-  background: #0d131a;
-  color: #d7e2ee;
-  border: 1px solid #2b3a4d;
+  background: var(--app-input-bg);
+  color: var(--app-fg);
+  border: 1px solid var(--app-input-border);
   border-radius: 8px;
   font-size: 14px;
   outline: none;
+  transition: border-color 0.2s linear;
 }
 
 .search-bar input[type="text"]:focus {
-  border-color: #3b82f6;
+  border-color: var(--app-accent);
 }
 
 select {
   padding: 9px 10px;
-  background: #0d131a;
-  color: #d7e2ee;
-  border: 1px solid #2b3a4d;
+  background: var(--app-input-bg);
+  color: var(--app-fg);
+  border: 1px solid var(--app-input-border);
   border-radius: 8px;
   font-size: 13px;
 }
 
 button {
   padding: 9px 16px;
-  background: #2563eb;
-  color: #fff;
+  background: var(--app-accent);
+  color: var(--app-accent-fg);
   border: none;
   border-radius: 8px;
   cursor: pointer;
   font-size: 13px;
+  transition: background-color 0.2s linear;
 }
 
 button:hover {
-  background: #1d4ed8;
+  background: var(--app-accent-hover);
 }
 
 button:disabled {
-  background: #334155;
+  background: var(--app-hover-bg);
+  color: var(--app-fg-muted);
   cursor: not-allowed;
 }
 
 .result-info {
   font-size: 12px;
-  color: #8b98a9;
+  color: var(--app-fg-muted);
   min-height: 18px;
 }
 
@@ -131,8 +294,8 @@ button:disabled {
 }
 
 .item {
-  background: #161f2b;
-  border: 1px solid #243041;
+  background: var(--app-card-bg);
+  border: 1px solid var(--app-card-border);
   border-radius: 10px;
   padding: 10px 14px;
 }
@@ -153,8 +316,8 @@ button:disabled {
 }
 
 .title mark {
-  background: #854d0e;
-  color: #fde68a;
+  background: var(--app-hl-bg);
+  color: var(--app-hl-fg);
   border-radius: 3px;
   padding: 0 2px;
 }
@@ -168,21 +331,21 @@ button:disabled {
 }
 
 .badge-magnet {
-  background: #172554;
-  color: #93c5fd;
-  border-color: #1e40af;
+  background: var(--app-badge-magnet-bg);
+  color: var(--app-badge-magnet-fg);
+  border-color: var(--app-badge-magnet-border);
 }
 
 .badge-torrent {
-  background: #14532d;
-  color: #86efac;
-  border-color: #166534;
+  background: var(--app-badge-torrent-bg);
+  color: var(--app-badge-torrent-fg);
+  border-color: var(--app-badge-torrent-border);
 }
 
 .badge-ed2k {
-  background: #4a1d3f;
-  color: #f9a8d4;
-  border-color: #7a2a68;
+  background: var(--app-badge-ed2k-bg);
+  color: var(--app-badge-ed2k-fg);
+  border-color: var(--app-badge-ed2k-border);
 }
 
 .item-meta {
@@ -190,7 +353,7 @@ button:disabled {
   gap: 14px;
   margin-top: 4px;
   font-size: 12px;
-  color: #8b98a9;
+  color: var(--app-fg-muted);
 }
 
 .item-actions {
@@ -209,33 +372,33 @@ button:disabled {
 }
 
 .item-actions button {
-  background: #1e293b;
-  color: #cbd5e1;
-  border: 1px solid #334155;
+  background: var(--app-panel-bg);
+  color: var(--app-fg-soft);
+  border: 1px solid var(--app-card-border);
 }
 
 .item-actions button:hover {
-  background: #273549;
+  background: var(--app-hover-bg);
 }
 
 .item-actions a {
-  background: #1e3a8a;
-  color: #bfdbfe;
-  border: 1px solid #1e40af;
+  background: var(--cf-primary-subtle);
+  color: var(--app-link);
+  border: 1px solid color-mix(in oklab, var(--cf-primary) 35%, transparent);
 }
 
 .item-actions a:hover {
-  background: #1d4ed8;
-  color: #fff;
+  background: var(--app-accent);
+  color: var(--app-accent-fg);
 }
 
 .empty {
   padding: 26px 10px;
   text-align: center;
-  color: #8b98a9;
+  color: var(--app-fg-muted);
   font-size: 13px;
-  background: #141c26;
-  border: 1px dashed #2b3a4d;
+  background: var(--app-panel-bg);
+  border: 1px dashed var(--app-input-border);
   border-radius: 10px;
 }
 
@@ -246,25 +409,25 @@ button:disabled {
   justify-content: center;
   gap: 12px;
   font-size: 13px;
-  color: #9fb0c3;
+  color: var(--app-fg-soft);
 }
 
 .pager button {
   padding: 5px 12px;
-  background: #1e293b;
-  border: 1px solid #334155;
-  color: #cbd5e1;
+  background: var(--app-panel-bg);
+  border: 1px solid var(--app-card-border);
+  color: var(--app-fg-soft);
   font-size: 12px;
 }
 
 .pager button:hover:not(:disabled) {
-  background: #273549;
+  background: var(--app-hover-bg);
 }
 
 /* ===== 爬虫面板 ===== */
 .card {
-  background: #161f2b;
-  border: 1px solid #243041;
+  background: var(--app-card-bg);
+  border: 1px solid var(--app-card-border);
   border-radius: 10px;
   padding: 14px 16px;
   margin-top: 10px;
@@ -273,17 +436,17 @@ button:disabled {
 .card h2 {
   margin: 0 0 6px;
   font-size: 15px;
-  color: #c9d5e3;
+  color: var(--app-fg);
 }
 
 .muted {
-  color: #8b98a9;
+  color: var(--app-fg-muted);
   font-size: 13px;
   margin: 6px 0;
 }
 
 code {
-  background: #0d131a;
+  background: var(--app-panel-bg);
   padding: 1px 5px;
   border-radius: 4px;
   font-size: 12px;
@@ -293,9 +456,9 @@ textarea {
   width: 100%;
   margin: 6px 0;
   padding: 8px;
-  background: #0d131a;
-  color: #d7e2ee;
-  border: 1px solid #2b3a4d;
+  background: var(--app-input-bg);
+  color: var(--app-fg);
+  border: 1px solid var(--app-input-border);
   border-radius: 6px;
   font-family: ui-monospace, Consolas, monospace;
   font-size: 12px;
@@ -308,42 +471,51 @@ textarea {
   gap: 12px;
   flex-wrap: wrap;
   font-size: 13px;
-  color: #9fb0c3;
+  color: var(--app-fg-soft);
 }
 
 .crawl-controls input[type="number"] {
   width: 70px;
   padding: 5px 8px;
-  background: #0d131a;
-  color: #d7e2ee;
-  border: 1px solid #2b3a4d;
+  background: var(--app-input-bg);
+  color: var(--app-fg);
+  border: 1px solid var(--app-input-border);
   border-radius: 6px;
 }
 
-/* ===== 顶栏页面切换 ===== */
+/* ===== 顶栏页面切换（泉美官网导航样式：居中、激活项品牌蓝）===== */
 .top-nav {
+  flex: 1;
   display: flex;
-  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
 }
 
 .nav-btn {
-  padding: 6px 14px;
+  padding: 0.5rem 0.75rem;
+  border: 0;
+  border-radius: 0.375rem;
   background: transparent;
-  color: #9fb0c3;
-  border: 1px solid #2b3a4d;
-  border-radius: 999px;
-  font-size: 13px;
+  color: var(--cf-muted-fg);
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s linear;
 }
 
 .nav-btn:hover {
-  background: #1e293b;
-  color: #cbd5e1;
+  background: var(--cf-muted);
+  color: var(--cf-fg);
 }
 
 .nav-btn.active {
-  background: #2563eb;
-  border-color: #2563eb;
-  color: #fff;
+  background: color-mix(in srgb, var(--cf-primary) 10%, transparent);
+  color: var(--cf-primary);
+}
+
+.nav-btn:active {
+  transform: scale(0.95);
 }
 
 /* ===== 页面切换 ===== */
@@ -367,16 +539,16 @@ textarea {
 
 .crawl-item {
   padding: 8px 10px;
-  background: #0d131a;
-  border: 1px solid #223043;
+  background: var(--app-panel-bg);
+  border: 1px solid var(--app-card-border);
   border-radius: 6px;
   font-size: 12px;
-  color: #9fb0c3;
+  color: var(--app-fg-soft);
   word-break: break-all;
 }
 
 .crawl-item .err {
-  color: #fca5a5;
+  color: var(--app-err);
 }
 
 /* ===== 联网搜索 ===== */
@@ -384,20 +556,20 @@ textarea {
   margin: 6px 0 0;
   font-size: 13px;
   font-weight: 600;
-  color: #aab8c9;
+  color: var(--app-fg);
 }
 
 .section-title .count {
-  color: #8b98a9;
+  color: var(--app-fg-muted);
   font-weight: normal;
 }
 
 .web-status {
   font-size: 12px;
-  color: #9fb0c3;
+  color: var(--app-fg-soft);
   padding: 8px 10px;
-  background: #141c26;
-  border: 1px solid #223043;
+  background: var(--app-panel-bg);
+  border: 1px solid var(--app-card-border);
   border-radius: 8px;
   white-space: pre-line;
   line-height: 1.7;
@@ -408,7 +580,7 @@ textarea {
 }
 
 .web-status .err {
-  color: #fca5a5;
+  color: var(--app-err);
 }
 
 .web-pages {
@@ -418,8 +590,8 @@ textarea {
 }
 
 .web-page {
-  background: #161f2b;
-  border: 1px solid #243041;
+  background: var(--app-card-bg);
+  border: 1px solid var(--app-card-border);
   border-radius: 10px;
   padding: 9px 12px;
 }
@@ -427,7 +599,7 @@ textarea {
 .web-page .wp-title {
   display: block;
   font-size: 14px;
-  color: #93c5fd;
+  color: var(--app-link);
   text-decoration: none;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -439,8 +611,8 @@ textarea {
 }
 
 .web-page .wp-title mark {
-  background: #854d0e;
-  color: #fde68a;
+  background: var(--app-hl-bg);
+  color: var(--app-hl-fg);
   border-radius: 3px;
   padding: 0 2px;
 }
@@ -451,7 +623,7 @@ textarea {
   align-items: center;
   margin-top: 3px;
   font-size: 12px;
-  color: #8b98a9;
+  color: var(--app-fg-muted);
 }
 
 .web-page .wp-url {
@@ -463,7 +635,7 @@ textarea {
 .web-page .wp-snippet {
   margin-top: 4px;
   font-size: 12px;
-  color: #9fb0c3;
+  color: var(--app-fg-soft);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -475,9 +647,9 @@ textarea {
   font-size: 11px;
   padding: 1px 7px;
   border-radius: 999px;
-  background: #1e293b;
-  color: #cbd5e1;
-  border: 1px solid #334155;
+  background: var(--app-panel-bg);
+  color: var(--app-fg-soft);
+  border: 1px solid var(--app-card-border);
 }
 
 /* ===== Material 线性进度条（indeterminate，MDC 同款动画）===== */
@@ -488,7 +660,7 @@ textarea {
   right: 0;
   height: 4px;
   overflow: hidden;
-  background-color: #1e293b;
+  background-color: var(--app-progress-track);
   z-index: 100;
 }
 
@@ -511,7 +683,7 @@ textarea {
   width: 100%;
   top: 0;
   bottom: 0;
-  background-color: #60a5fa;
+  background-color: var(--app-progress-bar);
   transform-origin: left top;
   will-change: transform;
 }
