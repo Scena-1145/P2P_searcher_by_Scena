@@ -569,6 +569,8 @@ function applyTheme(mode) {
   const root = document.documentElement;
   root.setAttribute("data-theme-mode", mode);
   root.setAttribute("data-theme", resolved);
+  // 深浅色变了，莫奈配色也要按当前主题重算
+  if (typeof window.applyMonetTheme === "function") window.applyMonetTheme(resolved);
   const meta = $("theme-color-meta");
   if (meta) meta.setAttribute("content", resolved === "dark" ? "#15181d" : "#ffffff");
   const btn = $("theme-toggle");
