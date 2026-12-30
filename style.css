@@ -424,19 +424,19 @@ button:disabled {
   width: 100%;
   z-index: 0;
   background-color: var(--sweep-fill);
-  transform: translateX(-100%);
+  /* 多移 2px：分数像素缩放（125%/150%）下也不会在左边缘留一条蓝边 */
+  transform: translateX(calc(-100% - 2px));
   transition: transform 0.5s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.sweep-btn:not(:disabled):hover,
-.sweep-btn:not(:disabled):focus-visible {
+/* 只有 hover 才扫入；键盘聚焦用全局的 2px 焦点环，不会把填充留在按钮里 */
+.sweep-btn:not(:disabled):hover {
   border-color: transparent;
   background-color: transparent;
   color: var(--md-on-primary);
 }
 
-.sweep-btn:not(:disabled):hover::before,
-.sweep-btn:not(:disabled):focus-visible::before {
+.sweep-btn:not(:disabled):hover::before {
   transform: translateX(0);
 }
 
@@ -460,14 +460,12 @@ button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item)::before,
   inset: 0;
   z-index: -1;
   background-color: var(--sweep-cover, var(--md-surface-container-highest));
-  transform: translateX(-100%);
+  transform: translateX(calc(-100% - 2px));
   transition: transform 0.5s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item):not(:disabled):hover::before,
-button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item):not(:disabled):focus-visible::before,
-.item-actions a:hover::before,
-.item-actions a:focus-visible::before {
+.item-actions a:hover::before {
   transform: translateX(0);
 }
 
