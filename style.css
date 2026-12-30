@@ -23,12 +23,8 @@
   --cf-primary-hover: color-mix(in oklab, var(--sys-accent) 86%, black);
   --cf-primary-subtle: color-mix(in oklab, var(--sys-accent) 12%, white);
   --cf-primary-fg: var(--sys-accent-fg);
-  /* 扫入填充按钮（SSTC 官网 .sweep-btn 同款动效）的渐变，配色跟随主色 */
-  --sweep-gradient: linear-gradient(
-    135deg,
-    var(--sys-accent) 0%,
-    color-mix(in oklab, var(--sys-accent) 62%, black) 100%
-  );
+  /* 扫入填充按钮（SSTC 官网 .sweep-btn 同款动效）的填充色：纯主色，暗色下自动用提亮版 */
+  --sweep-fill: var(--cf-primary);
   /* 填充色按钮 hover 时从左扫入的「下一层底色」（同样是扫入填充动画，
      不再是半透明高光）：默认用中性 hover 底色，个别按钮在各自规则里覆盖 --sweep-cover */
   --sweep-cover: var(--app-hover-bg);
@@ -94,12 +90,6 @@
   --cf-primary-hover: color-mix(in oklab, var(--sys-accent) 88%, white);
   --cf-primary-subtle: color-mix(in oklab, var(--sys-accent) 22%, black);
   --cf-primary-fg: color-mix(in oklab, var(--sys-accent) 22%, black);
-  /* 暗色下主色提亮，扫入渐变用「亮→主色」才配深色文字 */
-  --sweep-gradient: linear-gradient(
-    135deg,
-    color-mix(in oklab, var(--sys-accent) 72%, white) 0%,
-    var(--sys-accent) 100%
-  );
   --cf-success: oklch(0.72 0.18 155);
   --cf-success-subtle: oklch(0.15 0.02 145);
   --cf-destructive: oklch(0.7 0.2 25);
@@ -410,7 +400,7 @@ button:disabled {
   left: 0;
   width: 100%;
   z-index: 0;
-  background-image: var(--sweep-gradient);
+  background-color: var(--sweep-fill);
   transform: translateX(-100%);
   transition: transform 0.5s cubic-bezier(0.4, 0, 0.2, 1);
 }
