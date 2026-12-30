@@ -296,6 +296,9 @@ function webResetList(name) {
   const box = $(cfg.box);
   box.innerHTML = "";
   box.hidden = false;
+  box.style.maxHeight = "";
+  box.style.opacity = "";
+  box.classList.remove("is-animating");
   $(cfg.head).hidden = true;
   $(cfg.more).hidden = true;
 }
@@ -382,7 +385,8 @@ function webSync(name) {
 
   $(cfg.title).innerHTML = `${cfg.label} <span class="count">（共 ${total} 条）</span>`;
 
-  box.hidden = st.collapsed;
+  // 折叠/展开的显隐由过渡动画（webSetCollapsed）接管，这里只在展开时保证可见
+  if (!st.collapsed) box.hidden = false;
   fold.hidden = false;
   fold.textContent = st.collapsed ? `展开 ${total} 条` : "收起";
   fold.setAttribute("aria-expanded", String(!st.collapsed));
@@ -405,12 +409,66 @@ function webSync(name) {
   }
 }
 
+// 折叠 / 展开（带高度 + 透明度过渡）
+function afterBoxTransition(box, fn) {
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    box.removeEventListener("transitionend", onEnd);
+    fn();
+  };
+  const onEnd = (e) => {
+    if (e.target === box && e.propertyName === "max-height") finish();
+  };
+  box.addEventListener("transitionend", onEnd);
+  window.setTimeout(finish, 380); // 无动画（reduced-motion / 无过渡）时的兑底
+}
+
+function webSetCollapsed(name, collapse) {
+  const cfg = WEB_LISTS[name];
+  const st = web.lists[name];
+  const box = $(cfg.box);
+  if (st.collapsed === collapse) return;
+  st.collapsed = collapse;
+  webSync(name); // 先刷新按钮文案 / 计数 / “显示更多”
+
+  box.classList.add("is-animating");
+  if (collapse) {
+    box.hidden = false;
+    box.style.maxHeight = `${box.scrollHeight}px`;
+    box.style.opacity = "1";
+    void box.offsetHeight; // 固化起始高度，让过渡有起点
+    box.style.maxHeight = "0px";
+    box.style.opacity = "0";
+    afterBoxTransition(box, () => {
+      box.classList.remove("is-animating");
+      if (!st.collapsed) return;
+      box.hidden = true;
+      box.style.maxHeight = "";
+      box.style.opacity = "";
+    });
+  } else {
+    box.hidden = false;
+    box.style.maxHeight = "0px";
+    box.style.opacity = "0";
+    void box.offsetHeight;
+    box.style.maxHeight = `${box.scrollHeight}px`;
+    box.style.opacity = "1";
+    afterBoxTransition(box, () => {
+      box.classList.remove("is-animating");
+      if (st.collapsed) return;
+      box.style.maxHeight = "";
+      box.style.opacity = "";
+    });
+  }
+}
+
 // 折叠 / 显示更多
 for (const name of ["resources", "pages"]) {
   const cfg = WEB_LISTS[name];
   $(cfg.fold).addEventListener("click", () => {
-    web.lists[name].collapsed = !web.lists[name].collapsed;
-    webSync(name);
+    webSetCollapsed(name, !web.lists[name].collapsed);
   });
   $(cfg.more).addEventListener("click", () => {
     web.lists[name].shown += WEB_STEP;

@@ -469,6 +469,11 @@ button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item):not(.type-chip):not(.typ
   .web-status {
     transition: none;
   }
+
+  .results.is-animating,
+  .web-pages.is-animating {
+    transition: none;
+  }
 }
 
 /* ===== 5. 搜索栏（M3 search bar + 下拉 chip）===== */
@@ -745,6 +750,15 @@ select:hover {
 .results[hidden],
 .web-pages[hidden] {
   display: none;
+}
+
+/* 折叠 / 展开动画：JS 里设 max-height + opacity，这里给过渡（内容超出时先裁剪掉）*/
+.results.is-animating,
+.web-pages.is-animating {
+  overflow: hidden;
+  transition:
+    max-height 0.3s cubic-bezier(0.2, 0, 0, 1),
+    opacity 0.22s ease;
 }
 
 .results {
