@@ -8,58 +8,46 @@
 </head>
 <body>
   <header>
-    <h1>P2P Searcher <small>by Scena</small></h1>
-    <span id="status" class="badge">未连接</span>
+    <div class="brand">
+      <h1>P2P Searcher <small>by Scena</small></h1>
+      <span class="sub">全网资源嗅探 + 索引搜索</span>
+    </div>
+    <div id="stats" class="stats">索引加载中…</div>
   </header>
 
   <main>
-    <!-- 1. 建立连接 -->
-    <section class="card">
-      <h2>1. 建立连接（手动信令）</h2>
+    <section class="search-bar">
+      <input type="text" id="q" placeholder="输入关键词，例如：ubuntu iso / 文件名 / 关键词…" autocomplete="off" />
+      <select id="kind" title="类型筛选">
+        <option value="all">全部类型</option>
+        <option value="magnet">磁力链接</option>
+        <option value="torrent">种子文件</option>
+        <option value="ed2k">eD2k</option>
+      </select>
+      <select id="sort" title="排序方式">
+        <option value="time">最新收录</option>
+        <option value="size">按大小</option>
+        <option value="name">按名称</option>
+      </select>
+      <button id="btn-search">搜索</button>
+    </section>
+
+    <section id="result-info" class="result-info"></section>
+    <section id="results" class="results"></section>
+    <nav id="pager" class="pager"></nav>
+
+    <section class="card crawler">
+      <h2>嗅探 / 爬虫</h2>
       <p class="muted">
-        演示版没有信令服务器：把生成的文本复制给对方即可。同一台电脑开两个标签页也能用。
+        输入页面地址（每行一个），爬虫会嗅探页面里的 <code>magnet:</code> / <code>.torrent</code> / <code>ed2k://</code>
+        链接并写入索引。请只抓取允许访问的公开页面。
       </p>
-      <div class="cols">
-        <div>
-          <h3>发起方 A</h3>
-          <button id="btn-create-offer">创建 Offer</button>
-          <textarea id="offer-out" rows="3" readonly placeholder="（点击上方按钮生成）"></textarea>
-          <button data-copy="offer-out">复制 Offer</button>
-
-          <textarea id="answer-in" rows="3" placeholder="把 B 的 Answer 粘贴到这里"></textarea>
-          <button id="btn-accept-answer">完成连接</button>
-        </div>
-        <div>
-          <h3>加入方 B</h3>
-          <textarea id="offer-in" rows="3" placeholder="把 A 的 Offer 粘贴到这里"></textarea>
-          <button id="btn-join">生成 Answer</button>
-          <textarea id="answer-out" rows="3" readonly placeholder="（点击上方按钮生成）"></textarea>
-          <button data-copy="answer-out">复制 Answer</button>
-        </div>
+      <textarea id="crawl-urls" rows="3" placeholder="https://example.com/page"></textarea>
+      <div class="crawl-controls">
+        <label>每页最多 <input type="number" id="crawl-limit" value="100" min="0" /> 条</label>
+        <button id="btn-crawl">抓取并入库</button>
+        <span id="crawl-status" class="muted"></span>
       </div>
-    </section>
-
-    <!-- 2. 共享文件 -->
-    <section class="card">
-      <h2>2. 共享我的文件</h2>
-      <input type="file" id="file-input" multiple />
-      <div id="local-files" class="list"></div>
-    </section>
-
-    <!-- 3. 搜索与下载 -->
-    <section class="card">
-      <h2>3. 搜索对方共享的文件</h2>
-      <input type="text" id="search" placeholder="输入文件名关键词…" />
-      <div id="results" class="list"></div>
-
-      <h3>已接收</h3>
-      <div id="received" class="list"></div>
-    </section>
-
-    <!-- 4. 日志 -->
-    <section class="card">
-      <h2>日志</h2>
-      <pre id="log"></pre>
     </section>
   </main>
 

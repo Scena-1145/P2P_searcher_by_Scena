@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""P2P Searcher by Scena —— 爬虫模块（最小版本）
+"""P2P Searcher by Scena —— 爬虫 / 嗅探模块
 
-从给定网页中提取 magnet / .torrent 链接，生成可搜索的 JSON 索引。
+从给定网页中嗅探资源链接（magnet / .torrent / ed2k），合并写出可搜索的 JSON 索引。
 仅依赖 Python 标准库，无需安装任何第三方包。
 
 用法:
-    python crawler/crawler.py https://example.com/page1 https://example.com/page2
-    python crawler/crawler.py https://example.com/page --out data/index.json --limit 100
+    python crawler/crawler.py https://example.com/list
+    python crawler/crawler.py <url> --out data/index.json --limit 100 --delay 1
     python crawler/crawler.py --selftest
 """
 
@@ -20,14 +20,31 @@ import time
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, unquote, urljoin, urlparse
 from urllib.request import Request, urlopen
 
-DEFAULT_OUT = Path(__file__).resolve().parent.parent / "data" / "index.json"
-USER_AGENT = "Mozilla/5.0 (compatible; P2PSearcherDemo/0.1)"
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_OUT = ROOT / "data" / "index.json"
+
+USER_AGENT = "Mozilla/5.0 (compatible; P2PSearcherDemo/0.2)"
 TIMEOUT = 15
 
-SIZE_RE = re.compile(r"(\d+(?:\.\d+)?\s*[KMGT]i?B)", re.IGNORECASE)
+# 链接文字里的大小，例如 "Ubuntu 1.2 GB" / "movie 700 MB"
+_SIZE_TEXT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([KMGT]?)i?B", re.IGNORECASE)
+# ed2k://|file|name|size|hash|/
+_ED2K_RE = re.compile(r"ed2k://\|file\|([^|]+)\|(\d+)\|([0-9a-fA-F]{32})\|/?", re.IGNORECASE)
+
+_UNIT_BYTES = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
+
+
+def parse_size_bytes(text: str) -> int:
+    """把 '1.2 GB' / '700 MB' 这类文字换算成字节数，解析不出返回 0。"""
+    match = _SIZE_TEXT_RE.search(text or "")
+    if not match:
+        return 0
+    value = float(match.group(1))
+    unit = match.group(2).upper()
+    return int(value * _UNIT_BYTES.get(unit, 1))
 
 
 class LinkCollector(HTMLParser):
@@ -83,30 +100,38 @@ def parse_magnet(href: str) -> dict | None:
     return {"infohash": infohash, "name": dn.strip(), "magnet": href}
 
 
+def item_key(item: dict) -> str:
+    """去重键：优先 hash，其次 link。"""
+    return (item.get("hash") or "").lower() or (item.get("link") or "")
+
+
 def extract_items(html: str, page_url: str) -> list[dict]:
-    """从页面的 HTML 中提取 magnet / .torrent 条目。"""
+    """从页面 HTML 中嗅探 magnet / .torrent / ed2k 条目。"""
+    items: list[dict] = []
+    seen: set[str] = set()
+
+    def add(item: dict) -> None:
+        key = item_key(item)
+        if not key or key in seen:
+            return
+        seen.add(key)
+        items.append(item)
+
+    # 1) <a> 链接：magnet 与 .torrent
     collector = LinkCollector()
     collector.feed(html)
     collector.close()
 
-    items: list[dict] = []
-    seen: set[str] = set()
-
     for href, text in collector.links:
         parsed = parse_magnet(href)
         if parsed:
-            key = parsed["infohash"]
-            if key in seen:
-                continue
-            seen.add(key)
-            size_match = SIZE_RE.search(text)
-            items.append(
+            add(
                 {
                     "kind": "magnet",
-                    "infohash": key,
-                    "name": parsed["name"] or text or key,
-                    "size_text": size_match.group(1) if size_match else "",
-                    "magnet": parsed["magnet"],
+                    "name": parsed["name"] or text or parsed["infohash"],
+                    "size": parse_size_bytes(text),
+                    "hash": parsed["infohash"],
+                    "link": parsed["magnet"],
                     "source": page_url,
                 }
             )
@@ -115,20 +140,32 @@ def extract_items(html: str, page_url: str) -> list[dict]:
         # .torrent 链接（相对路径解析为绝对地址）
         resolved = urljoin(page_url, href)
         if urlparse(resolved).path.lower().endswith(".torrent"):
-            if resolved in seen:
-                continue
-            seen.add(resolved)
-            size_match = SIZE_RE.search(text)
-            items.append(
+            add(
                 {
                     "kind": "torrent",
-                    "infohash": "",
                     "name": text or Path(urlparse(resolved).path).name,
-                    "size_text": size_match.group(1) if size_match else "",
-                    "torrent": resolved,
+                    "size": parse_size_bytes(text),
+                    "hash": "",  # .torrent 的 infohash 需要下载文件解析，demo 暂不展开
+                    "link": resolved,
                     "source": page_url,
                 }
             )
+
+    # 2) ed2k 可能出现在 onclick / 纯文本里，直接在源码里匹配
+    for match in _ED2K_RE.finditer(html):
+        name = unquote(match.group(1)).strip()
+        size = int(match.group(2))
+        ed2k_hash = match.group(3).lower()
+        add(
+            {
+                "kind": "ed2k",
+                "name": name,
+                "size": size,
+                "hash": ed2k_hash,
+                "link": match.group(0),
+                "source": page_url,
+            }
+        )
 
     return items
 
@@ -140,11 +177,6 @@ def fetch_html(url: str) -> str:
         raw = resp.read()
         charset = resp.headers.get_content_charset() or "utf-8"
     return raw.decode(charset, errors="replace")
-
-
-def item_key(item: dict) -> str:
-    """索引去重用的键。"""
-    return item.get("infohash") or item.get("magnet") or item.get("torrent") or ""
 
 
 def load_index(path: Path) -> dict:
@@ -163,44 +195,68 @@ def load_index(path: Path) -> dict:
 
 
 def merge_index(index: dict, new_items: list[dict], source: str) -> int:
-    """把新抓到的条目合并进索引（按 infohash / 链接去重），返回新增数量。"""
-    existing = {item_key(i) for i in index["items"]}
+    """把新嗅探到的条目合并进索引（按 hash / link 去重），返回新增数量。"""
+    existing = {item_key(i) for i in index.get("items", [])}
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     added = 0
     for item in new_items:
         key = item_key(item)
         if key and key not in existing:
-            index["items"].append(item)
+            item.setdefault("added_at", now)
+            index.setdefault("items", []).append(item)
             existing.add(key)
             added += 1
-    if source and source not in index.get("sources", []):
-        index.setdefault("sources", []).append(source)
-    index["generated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if source and source not in index.setdefault("sources", []):
+        index["sources"].append(source)
+    index["generated_at"] = now
+    index["count"] = len(index.get("items", []))
     return added
 
 
-def run(args: argparse.Namespace) -> int:
-    out = Path(args.out)
-    index = load_index(out)
+def crawl_urls(
+    urls: list[str],
+    out: str | Path = DEFAULT_OUT,
+    limit: int = 0,
+    delay: float = 1.0,
+    verbose: bool = True,
+) -> dict:
+    """抓取一批页面并合并进索引，返回统计信息（供 CLI 与 server.py 共用）。"""
+    out_path = Path(out)
+    index = load_index(out_path)
+    result = {"added": 0, "total": 0, "pages": []}
 
-    for url in args.urls:
+    for i, url in enumerate(urls):
+        page_info = {"url": url, "found": 0, "added": 0, "error": ""}
         try:
-            print(f"[*] 抓取 {url}")
+            if verbose:
+                print(f"[*] 抓取 {url}")
             html = fetch_html(url)
             items = extract_items(html, url)
-            if args.limit > 0:
-                items = items[: args.limit]
+            if limit > 0:
+                items = items[:limit]
             added = merge_index(index, items, url)
-            print(f"    提取 {len(items)} 条，新增 {added} 条")
-            if args.delay > 0:
-                time.sleep(args.delay)  # 做文明爬虫：相邻请求留间隔
+            page_info["found"] = len(items)
+            page_info["added"] = added
+            result["added"] += added
+            if verbose:
+                print(f"    嗅探 {len(items)} 条，新增 {added} 条")
         except Exception as exc:  # noqa: BLE001 —— 单个页面失败不影响其它页面
-            print(f"[!] 抓取失败 {url}: {exc}", file=sys.stderr)
+            page_info["error"] = str(exc)
+            if verbose:
+                print(f"[!] 抓取失败 {url}: {exc}", file=sys.stderr)
+        result["pages"].append(page_info)
+        if delay > 0 and i < len(urls) - 1:
+            time.sleep(delay)  # 做文明爬虫：相邻请求留间隔
 
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("w", encoding="utf-8") as f:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    index["generated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    index["count"] = len(index.get("items", []))
+    with out_path.open("w", encoding="utf-8") as f:
         json.dump(index, f, ensure_ascii=False, indent=2)
-    print(f"[+] 索引已保存：{out}（共 {len(index['items'])} 条）")
-    return 0
+    result["total"] = len(index.get("items", []))
+    if verbose:
+        print(f"[+] 索引已保存：{out_path}（共 {result['total']} 条）")
+    return result
 
 
 SELFTEST_HTML = """
@@ -208,32 +264,40 @@ SELFTEST_HTML = """
   <li><a href="magnet:?xt=urn:btih:ABCDEF0123456789ABCDEF0123456789ABCDEF01&dn=Ubuntu%20Demo.iso">Ubuntu Demo.iso 1.2 GB</a></li>
   <li><a href="magnet:?xt=urn:btih:1234567890abcdef1234567890abcdef12345678">Another File 700 MB</a></li>
   <li><a href="/files/demo.torrent">demo.torrent 24 MB</a></li>
+  <li><a href="#dl" onclick="return false;">Linux.Demo.mkv</a></li>
+  <li style="display:none">ed2k://|file|Linux.Demo.mkv|734003200|0123456789ABCDEF0123456789ABCDEF|/</li>
   <li><a href="https://example.com/about">About</a></li>
 </ul>
 """
 
 
 def selftest() -> int:
-    """离线自测：不访问网络，只验证解析与去重逻辑。"""
+    """离线自测：不访问网络，只验证嗅探、解析与去重逻辑。"""
     items = extract_items(SELFTEST_HTML, "https://example.com/list")
-    assert len(items) == 3, f"期望 3 条，实际 {len(items)} 条: {items}"
+    kinds = [i["kind"] for i in items]
+    assert kinds == ["magnet", "magnet", "torrent", "ed2k"], f"类型不符: {kinds}"
 
     magnets = [i for i in items if i["kind"] == "magnet"]
-    assert len(magnets) == 2, "应提取到 2 个 magnet"
-    assert magnets[0]["infohash"] == "abcdef0123456789abcdef0123456789abcdef01", "infohash 未转小写"
+    assert magnets[0]["hash"] == "abcdef0123456789abcdef0123456789abcdef01", "infohash 未转小写"
     assert magnets[0]["name"] == "Ubuntu Demo.iso", f"magnet dn 名称解析错误: {magnets[0]['name']}"
-    assert magnets[0]["size_text"] == "1.2 GB", f"大小解析错误: {magnets[0]['size_text']}"
+    assert magnets[0]["size"] == int(1.2 * 1024**3), f"1.2 GB 换算错误: {magnets[0]['size']}"
     assert magnets[1]["name"] == "Another File 700 MB", "无 dn 时应回退到链接文字"
+    assert magnets[1]["size"] == 700 * 1024**2, f"700 MB 换算错误: {magnets[1]['size']}"
 
     torrents = [i for i in items if i["kind"] == "torrent"]
-    assert len(torrents) == 1, "应提取到 1 个 .torrent"
-    assert torrents[0]["torrent"] == "https://example.com/files/demo.torrent", "相对路径未解析为绝对地址"
+    assert torrents[0]["link"] == "https://example.com/files/demo.torrent", "相对路径未解析为绝对地址"
+    assert torrents[0]["size"] == 24 * 1024**2, f"24 MB 换算错误: {torrents[0]['size']}"
+
+    ed2ks = [i for i in items if i["kind"] == "ed2k"]
+    assert ed2ks[0]["name"] == "Linux.Demo.mkv"
+    assert ed2ks[0]["size"] == 734003200, f"ed2k 大小错误: {ed2ks[0]['size']}"
+    assert ed2ks[0]["hash"] == "0123456789abcdef0123456789abcdef", "ed2k hash 未转小写"
 
     # 去重：同一批再合并一次，不应新增
     index = {"generated_at": "", "sources": [], "items": []}
     first = merge_index(index, items, "https://example.com/list")
     second = merge_index(index, items, "https://example.com/list")
-    assert first == 3 and second == 0, f"去重失败: first={first}, second={second}"
+    assert first == 4 and second == 0, f"去重失败: first={first}, second={second}"
 
     print("[OK] selftest passed")
     print(json.dumps(items, ensure_ascii=False, indent=2))
@@ -242,13 +306,13 @@ def selftest() -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="P2P Searcher 爬虫：提取网页里的 magnet / .torrent 链接并写入 JSON 索引"
+        description="P2P Searcher 爬虫：嗅探网页里的 magnet / .torrent / ed2k 链接并写入 JSON 索引"
     )
     parser.add_argument("urls", nargs="*", help="要抓取的网页 URL")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="索引输出路径（默认 data/index.json）")
     parser.add_argument("--limit", type=int, default=0, help="每个页面最多提取多少条（0 = 不限）")
     parser.add_argument("--delay", type=float, default=1.0, help="相邻请求间隔秒数（默认 1s）")
-    parser.add_argument("--selftest", action="store_true", help="离线自测解析器（不访问网络）")
+    parser.add_argument("--selftest", action="store_true", help="离线自测嗅探逻辑（不访问网络）")
     return parser
 
 
@@ -260,7 +324,8 @@ def main() -> int:
     if not args.urls:
         parser.print_help()
         return 1
-    return run(args)
+    crawl_urls(args.urls, out=args.out, limit=args.limit, delay=args.delay)
+    return 0
 
 
 if __name__ == "__main__":
