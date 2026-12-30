@@ -29,6 +29,18 @@
     var(--sys-accent) 0%,
     color-mix(in oklab, var(--sys-accent) 62%, black) 100%
   );
+  /* 填充色按钮 hover 时扫过的一层高光（SSTC sweep-btn --solid 同款）：
+     普通按钮用主色薄光，主色底的按钮用白色高光 */
+  --sweep-sheen: linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--cf-primary) 26%, transparent) 0%,
+    color-mix(in oklab, var(--cf-primary) 6%, transparent) 100%
+  );
+  --sweep-sheen-strong: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.3) 0%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
   --cf-success: oklch(0.65 0.2 150);
   --cf-success-subtle: oklch(0.97 0.03 145);
   --cf-destructive: oklch(0.55 0.25 30);
@@ -431,6 +443,46 @@ button:disabled {
 
 @media (prefers-reduced-motion: reduce) {
   .sweep-btn::before {
+    transition: none;
+  }
+}
+
+/* ===== 填充色按钮的扫入高光（SSTC sweep-btn --solid 同款）=====
+   按钮本身是实心填充，所以 hover / 键盘聚焦时扫过一层薄光而不是变色；
+   用 isolation + 负 z-index 把光带压在按钮底色之上、文字之下，不用改 HTML（导航、扫入按钮除外）*/
+button:not(.nav-btn):not(.sweep-btn),
+.item-actions a {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+button:not(.nav-btn):not(.sweep-btn)::before,
+.item-actions a::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: var(--sweep-sheen);
+  transform: translateX(-100%);
+  transition: transform 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+button:not(.nav-btn):not(.sweep-btn):hover::before,
+button:not(.nav-btn):not(.sweep-btn):focus-visible::before,
+.item-actions a:hover::before,
+.item-actions a:focus-visible::before {
+  transform: translateX(0);
+}
+
+/* 主色底的按钮（抓取并入库）用白色高光，其余中性底用主色薄光 */
+#btn-crawl {
+  --sweep-sheen: var(--sweep-sheen-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button::before,
+  .item-actions a::before {
     transition: none;
   }
 }
