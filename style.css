@@ -446,14 +446,14 @@ button:disabled {
 
 /* ---- 其他填充色按钮：hover 时把「下一层底色」从左扫入 ----
    用 isolation + 负 z-index 把蒙版压在按钮底色之上、文字之下，不用改 HTML（导航、扫入按钮除外）*/
-button:not(.nav-btn):not(.sweep-btn),
+button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item),
 .item-actions a {
   position: relative;
   overflow: hidden;
   isolation: isolate;
 }
 
-button:not(.nav-btn):not(.sweep-btn)::before,
+button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item)::before,
 .item-actions a::before {
   content: "";
   position: absolute;
@@ -464,8 +464,8 @@ button:not(.nav-btn):not(.sweep-btn)::before,
   transition: transform 0.5s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-button:not(.nav-btn):not(.sweep-btn):not(:disabled):hover::before,
-button:not(.nav-btn):not(.sweep-btn):not(:disabled):focus-visible::before,
+button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item):not(:disabled):hover::before,
+button:not(.nav-btn):not(.sweep-btn):not(.md-menu-item):not(:disabled):focus-visible::before,
 .item-actions a:hover::before,
 .item-actions a:focus-visible::before {
   transform: translateX(0);
@@ -1101,4 +1101,125 @@ body::-webkit-scrollbar {
 
 .fbar.dragging .fbar-thumb {
   cursor: grabbing;
+}
+
+/* ===== 12. M3 下拉选择（自绘菜单，替换原生 <select> 弹出层）===== */
+.md-select {
+  position: relative;
+  display: inline-block;
+}
+
+.md-select select {
+  display: none;
+}
+
+.md-select-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 2.5rem;
+  padding: 0 12px 0 16px;
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--md-shape-full);
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  cursor: pointer;
+  --sweep-cover: var(--md-surface-container-highest);
+}
+
+.md-select-btn .md-select-caret {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  color: var(--md-on-surface-variant);
+  transition: transform 0.2s ease;
+}
+
+.md-select.open .md-select-caret {
+  transform: rotate(180deg);
+}
+
+/* 菜单：M3 menu（surface-container-high + 12px 圆角 + 两道投影）*/
+.md-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60; /* 高于 Header(30)，低于顶部进度条(100) 与滚动条(90) */
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(70vw, 320px);
+  padding: 8px;
+  border-radius: var(--md-shape-m);
+  background: var(--md-surface-container-high);
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.16),
+    0 6px 20px rgb(0 0 0 / 0.14);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-6px) scale(0.98);
+  transform-origin: top center;
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease,
+    visibility 0.12s;
+}
+
+.md-menu.open {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+}
+
+.md-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: 2.75rem;
+  padding: 0 12px 0 16px;
+  border: 0;
+  border-radius: var(--md-shape-full);
+  background: transparent;
+  color: var(--md-on-surface);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.15s linear,
+    color 0.15s linear,
+    transform 0.12s ease;
+}
+
+.md-menu-item:hover {
+  background: var(--md-state-hover);
+}
+
+.md-menu-item.selected {
+  background: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+  font-weight: 500;
+}
+
+.md-menu-check {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.md-menu-item.selected .md-menu-check {
+  opacity: 1;
 }

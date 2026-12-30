@@ -598,7 +598,159 @@ DARK_MQ.addEventListener("change", () => {
 
 applyTheme(getThemeMode());
 
+// ===== M3 下拉选择（自绘菜单，替换原生 <select> 弹出层）=====
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function makeIcon(path, className) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", className);
+  const p = document.createElementNS(SVG_NS, "path");
+  p.setAttribute("d", path);
+  svg.appendChild(p);
+  return svg;
+}
+
+function enhanceSelect(select) {
+  if (!select || select.multiple || select.dataset.enhanced) return;
+  select.dataset.enhanced = "1";
+
+  // 原生 select 藏起来当数据源，外面套一个 M3 胶囊按钮 + 自绘菜单
+  const wrap = document.createElement("div");
+  wrap.className = "md-select";
+  select.parentNode.insertBefore(wrap, select);
+  wrap.appendChild(select);
+  select.hidden = true;
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "md-select-btn";
+  btn.setAttribute("aria-haspopup", "listbox");
+  btn.setAttribute("aria-expanded", "false");
+  if (select.title) {
+    btn.title = select.title;
+    btn.setAttribute("aria-label", select.title);
+  }
+  const valueEl = document.createElement("span");
+  valueEl.className = "md-select-value";
+  btn.append(valueEl, makeIcon("m6 9 6 6 6-6", "md-select-caret"));
+  wrap.appendChild(btn);
+
+  const menu = document.createElement("div");
+  menu.className = "md-menu";
+  menu.setAttribute("role", "listbox");
+  wrap.appendChild(menu);
+
+  const items = Array.from(select.options).map((opt, i) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "md-menu-item";
+    item.setAttribute("role", "option");
+    const label = document.createElement("span");
+    label.textContent = opt.textContent;
+    item.append(label, makeIcon("M20 6 9 17l-5-5", "md-menu-check"));
+    item.addEventListener("click", () => pick(i));
+    menu.appendChild(item);
+    return item;
+  });
+
+  function syncValue() {
+    const idx = Math.max(0, select.selectedIndex);
+    valueEl.textContent = select.options[idx] ? select.options[idx].textContent : "";
+    items.forEach((item, i) => {
+      const on = i === idx;
+      item.classList.toggle("selected", on);
+      item.setAttribute("aria-selected", String(on));
+    });
+  }
+
+  function isOpen() {
+    return menu.classList.contains("open");
+  }
+
+  function open() {
+    if (isOpen()) return;
+    wrap.classList.add("open");
+    menu.classList.add("open");
+    btn.setAttribute("aria-expanded", "true");
+    // 菜单靠左对齐按钮；窄屏下别撞到右边缘
+    menu.style.left = "0px";
+    const overflow = menu.getBoundingClientRect().right - (window.innerWidth - 8);
+    if (overflow > 0) menu.style.left = `${-overflow}px`;
+    const current = items[Math.max(0, select.selectedIndex)];
+    if (current) current.focus({ preventScroll: true });
+  }
+
+  function close(returnFocus) {
+    if (!isOpen()) return;
+    wrap.classList.remove("open");
+    menu.classList.remove("open");
+    btn.setAttribute("aria-expanded", "false");
+    menu.style.left = "0px";
+    if (returnFocus) btn.focus();
+  }
+
+  function pick(index) {
+    if (select.selectedIndex !== index) {
+      select.selectedIndex = index;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    syncValue();
+    close(true);
+  }
+
+  btn.addEventListener("click", () => {
+    if (isOpen()) close();
+    else open();
+  });
+  btn.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!isOpen()) open();
+    }
+  });
+
+  menu.addEventListener("keydown", (e) => {
+    const at = items.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      items[(at + 1) % items.length].focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(at - 1 + items.length) % items.length].focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      items[0].focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      items[items.length - 1].focus();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      close(true);
+    } else if (e.key === "Tab") {
+      close();
+    }
+  });
+
+  // 点外面 / 滚动 / 改窗口尺寸都收起，免得菜单和按钮错位
+  document.addEventListener("pointerdown", (e) => {
+    if (isOpen() && !wrap.contains(e.target)) close();
+  });
+  window.addEventListener("scroll", () => close(), true);
+  window.addEventListener("resize", () => close());
+
+  syncValue();
+}
+
 // ===== 初始化 =====
+enhanceSelect($("kind"));
+enhanceSelect($("sort"));
 loadStats();
 doSearch(1);
 showPage(location.hash === "#sniff" ? "sniff" : "p2p");
