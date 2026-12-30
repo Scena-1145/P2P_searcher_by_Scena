@@ -17,8 +17,8 @@
   --cf-surface-hover: oklch(0.94 0.005 260);
 
   /* ---- 主色：跟随 Windows 系统强调色（见下方 @supports 覆盖）---- */
-  --sys-accent: #4a9fd8; /* 兜底：泉美品牌蓝 */
-  --sys-accent-fg: #ffffff; /* 主色上的文字 */
+  --sys-accent: #39c5bb; /* 兜底（浏览器不支持 AccentColor 时用） */
+  --sys-accent-fg: #0b2422; /* 主色上的文字：#39c5bb 偏亮，用深色才看得清 */
   --cf-primary: var(--sys-accent);
   --cf-primary-hover: color-mix(in oklab, var(--sys-accent) 86%, black);
   --cf-primary-subtle: color-mix(in oklab, var(--sys-accent) 12%, white);
@@ -60,7 +60,7 @@
   --app-progress-bar: var(--cf-primary);
 }
 
-/* 系统强调色（Windows 设置 → 个性化 → 颜色 → 强调色）；不支持的浏览器用上面的兜底蓝 */
+/* 系统强调色（Windows 设置 → 个性化 → 颜色 → 强调色）；不支持的浏览器用上面的兜底色 #39c5bb */
 @supports (color: AccentColor) {
   :root {
     --sys-accent: AccentColor;
