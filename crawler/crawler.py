@@ -41,6 +41,16 @@ _SIZE_TEXT_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([KMGT]?)i?B", re.IGNORECASE)
 _ED2K_RE = re.compile(r"ed2k://\|file\|([^|]+)\|(\d+)\|([0-9a-fA-F]{32})\|/?", re.IGNORECASE)
 # 单页最多嗅探多少条（防止一个图墙页面把内存吃光）
 MAX_ITEMS_PER_PAGE = 300
+# <img> 页靐图（懒加载属性优先于 src）+ 尺寸，小于 MIN_IMG_SIDE 的当小图标丢掉
+_IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+_IMG_URL_RE = re.compile(
+    r'\bdata-src\s*=\s*"([^"]+)"|\bdata-original\s*=\s*"([^"]+)"|\bsrc\s*=\s*"([^"]+)"', re.IGNORECASE
+)
+_IMG_W_RE = re.compile(r'\bwidth\s*=\s*"?(\d+)', re.IGNORECASE)
+_IMG_H_RE = re.compile(r'\bheight\s*=\s*"?(\d+)', re.IGNORECASE)
+MIN_IMG_SIDE = 100
+# 这些主机上基本都是站点 widget / 图标图，不是页面内容图
+_NOISE_HOST_RE = re.compile(r"static|bdimg\.com|iknow|bdurl|gstatic|alicdn", re.IGNORECASE)
 # 纯站点资源（图标 / 字体 / 脚本样式 / 网页链接），不是用户想下载的「文件」
 _SKIP_EXTS = {
     "ico", "svg", "js", "css", "map", "woff", "woff2", "ttf", "eot", "otf",
@@ -248,14 +258,17 @@ def _file_item(url: str, text: str, page_url: str, allow_image: bool = True) -> 
         return None
     if category == "image" and not allow_image:
         return None
-    # 屏蔽非下载链接：站点静态资源目录 / 图标、按钮、占位图这类文件名
-    if _NOISE_URL_RE.search(path) or _NOISE_NAME_RE.search(fname):
+    # 屏蔽非下载链接：站点静态资源目录 / 图标、按钮、占位图这类文件名（全路径都看，如 /pic/thumb/x.png）
+    if _NOISE_URL_RE.search(path) or _NOISE_NAME_RE.search(path):
         return None
     # 图片链接的文字写着「营业执照 / 备案 / 二维码」这类，是站点页脚，不是资源
     if category == "image" and _NOISE_TEXT_RE.search(text or ""):
         return None
+    # 图片走站点 widget / 图标 CDN 的，也当噪声丢掉
+    if category == "image" and _NOISE_HOST_RE.search(parsed_url.netloc):
+        return None
     return {
-        "kind": "file",
+        "kind": "image" if category == "image" else "file",
         "name": " ".join((text or "").split()) or fname,
         "size": parse_size_bytes(text),
         "hash": "",
@@ -391,7 +404,29 @@ def extract_items(html: str, page_url: str, max_items: int = MAX_ITEMS_PER_PAGE)
         if file_item:
             add(file_item)
 
-    # 4) 网盘分享链接（href 里和正文纯文本里都常出现，顺带把提取码带上）
+    # 4) <img> 页面配图（大小象的图墙进池，宽/高 < MIN_IMG_SIDE 的、图标/占位图类文件名、
+    #    static/widget CDN 上的都丢掉）
+    for tag_match in _IMG_TAG_RE.finditer(html):
+        tag = tag_match.group(0)
+        w_match = _IMG_W_RE.search(tag)
+        h_match = _IMG_H_RE.search(tag)
+        if (w_match and int(w_match.group(1)) < MIN_IMG_SIDE) or (
+            h_match and int(h_match.group(1)) < MIN_IMG_SIDE
+        ):
+            continue
+        src_match = _IMG_URL_RE.search(tag)
+        if not src_match:
+            continue
+        src = html_lib.unescape(
+            src_match.group(1) or src_match.group(2) or src_match.group(3) or ""
+        ).strip()
+        if not src or src.startswith("data:"):
+            continue
+        file_item = _file_item(_unwrap_url(urljoin(page_url, src)), "", page_url)
+        if file_item:
+            add(file_item)
+
+    # 5) 网盘分享链接（href 里和正文纯文本里都常出现，顺带把提取码带上）
     for pan_item in parse_pan_links(unescaped, page_url):
         add(pan_item)
 
