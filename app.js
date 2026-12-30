@@ -605,3 +605,78 @@ showPage(location.hash === "#sniff" ? "sniff" : "p2p");
 window.addEventListener("hashchange", () => {
   showPage(location.hash === "#sniff" ? "sniff" : "p2p");
 });
+
+// ===== 自定义滚动条（静止一个点，悬停 / 拖动时拉成一根粗线）=====
+function initCustomScrollBar() {
+  const bar = $("scrollbar");
+  if (!bar) return;
+  const thumb = bar.querySelector(".fbar-thumb");
+  const MIN_LEN = 56; // 展开后最短长度，触屏也好抓
+  let len = MIN_LEN;
+  let drag = null; // { grab: 指针到滑块顶部的距离 }
+
+  function metrics() {
+    const viewH = window.innerHeight;
+    const scrollH = document.documentElement.scrollHeight;
+    return { viewH, scrollH, maxScroll: Math.max(0, scrollH - viewH) };
+  }
+
+  function update() {
+    const { viewH, scrollH, maxScroll } = metrics();
+    if (maxScroll <= 1) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    // 滑块长度按可视比例算，最短 MIN_LEN
+    len = Math.min(viewH, Math.max(MIN_LEN, Math.round((viewH * viewH) / scrollH)));
+    thumb.style.setProperty("--fbar-len", `${len}px`);
+    const p = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+    thumb.style.transform = `translateY(${Math.round(p * (viewH - len))}px)`;
+  }
+
+  /** 把滑块顶端移到 clientY - grab 处并同步滚动 */
+  function scrollToPointer(clientY, grab) {
+    const { viewH, maxScroll } = metrics();
+    const p = Math.min(1, Math.max(0, (clientY - grab) / Math.max(1, viewH - len)));
+    window.scrollTo(0, p * maxScroll);
+  }
+
+  // 只有滑块（及其扩大的 ::before 命中区）接收指针事件，轨道不挡页面点击
+  thumb.addEventListener("pointerdown", (e) => {
+    if (bar.hidden) return;
+    e.preventDefault();
+    bar.classList.add("dragging");
+    thumb.setPointerCapture(e.pointerId);
+    // 静止时圆点在「展开后的槽位」里垂直居中，换算回槽位顶部再记抓取偏移
+    const rect = thumb.getBoundingClientRect();
+    const slotTop = rect.top - (len - rect.height) / 2;
+    drag = { grab: e.clientY - slotTop };
+  });
+
+  thumb.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    e.preventDefault();
+    scrollToPointer(e.clientY, drag.grab);
+  });
+
+  function endDrag(e) {
+    if (!drag) return;
+    drag = null;
+    bar.classList.remove("dragging");
+    if (thumb.hasPointerCapture(e.pointerId)) thumb.releasePointerCapture(e.pointerId);
+  }
+
+  thumb.addEventListener("pointerup", endDrag);
+  thumb.addEventListener("pointercancel", endDrag);
+
+  window.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("resize", update);
+  // 内容高度变化（搜索结果 / 嗅探结果）时重算
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(update).observe(document.body);
+  }
+  update();
+}
+
+initCustomScrollBar();

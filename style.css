@@ -1029,3 +1029,76 @@ textarea:focus {
 .page.active {
   display: flex;
 }
+
+/* ===== 11. 自定义滚动条（隐藏系统滚动条）===== */
+html {
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+/* 轨道容器：贴右侧，不拦页面点击（只有滑块响应指针）*/
+.fbar {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 32px;
+  z-index: 90; /* 低于顶部进度条 100 */
+  pointer-events: none;
+  touch-action: none; /* 触屏拖动不让页面跟着滚 */
+}
+
+.fbar[hidden] {
+  display: none;
+}
+
+/* 静止：一个圆点；悬停 / 拖动：拉成一根线（长度由 --fbar-len 控制）*/
+.fbar-thumb {
+  --fbar-len: 56px;
+  position: absolute;
+  top: 0;
+  right: 10px; /* 在 32px 轨道里水平居中 */
+  width: 12px;
+  height: 12px;
+  /* 圆点在「整条线」的槽位里垂直居中，避免展开时位置跳 */
+  margin-top: calc((var(--fbar-len) - 12px) / 2);
+  border-radius: var(--md-shape-full);
+  background: color-mix(in oklab, var(--md-on-surface-variant) 45%, transparent);
+  pointer-events: auto;
+  cursor: grab;
+  transition:
+    height 0.18s ease,
+    margin-top 0.18s ease,
+    width 0.18s ease,
+    right 0.18s ease,
+    background-color 0.2s linear;
+  will-change: transform, height;
+}
+
+/* 扩大的命中区：圆点也能被轻松指到 / 点中（触控友好），但不抢页面其它元素的点击 */
+.fbar-thumb::before {
+  content: "";
+  position: absolute;
+  inset: -14px -11px;
+  border-radius: var(--md-shape-full);
+}
+
+.fbar:hover .fbar-thumb,
+.fbar.dragging .fbar-thumb {
+  right: 9px;
+  width: 14px; /* 展开后更粗，好抓 */
+  height: var(--fbar-len);
+  margin-top: 0;
+  background: color-mix(in oklab, var(--md-on-surface-variant) 78%, transparent);
+}
+
+.fbar.dragging .fbar-thumb {
+  cursor: grabbing;
+}
